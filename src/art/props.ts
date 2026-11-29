@@ -484,6 +484,20 @@ function buildFurniture(scene: Phaser.Scene) {
     r(2, 1, 9, 1, '#b0b0c0'); r(2, 2, 14, 1, '#c0c0cc');
   }, { outline: true });
 
+  // a package handed over, waiting in the mail room: a cardboard box, taped, with a label
+  single(scene, 'parcel', 22, 18, (r) => {
+    r(0, 4, 22, 14, '#a8743e');
+    r(0, 4, 22, 1, '#c8955a');
+    r(0, 0, 22, 5, '#c08a50');
+    r(1, 0, 20, 1, '#d8a868');
+    r(21, 4, 1, 14, '#7a5028');
+    r(0, 17, 22, 1, '#6a4420');
+    r(9, 0, 4, 18, '#d8c89a');
+    r(9, 0, 4, 1, '#efe2b8');
+    r(2, 9, 6, 5, '#f4f1e6');
+    r(3, 10, 4, 1, '#8a8aa0'); r(3, 12, 3, 1, '#8a8aa0');
+  }, { outline: true });
+
   // the big sign on the owner's office wall: gold letters on dark wood
   const big = OWNER.toUpperCase().slice(0, 10);
   const sw = bigTextWidth(big, 4) + 36, sh = 50;

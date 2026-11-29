@@ -82,6 +82,38 @@ once their current job is done.
 
 *Auto-approve (let go)* approves pitches and commands without asking.
 
+**Hand-offs.** When you've made something outside the office (art from another Claude
+session, a design, a script) and want it built into a project, hand it over instead of
+explaining it in chat: drop the files or the whole folder (or paste a claude.ai artifact link)
+on an agent's message box, their desk or character in the office, the pitch box, a new team's
+task, or a person or team in the terminal view's side list. Then:
+
+1. **It's recorded.** The app copies it into a hand-off folder in its own data (`handoffs/` in
+   the app's data folder, never your project) and writes `MANIFEST.md`: every file with its size
+   and type, your message, the project if you named one, and the time. Big binaries (over 8 MB)
+   are referenced where they are instead of copied. Secret files (`.env`, keys, `.ssh`...) are
+   left out and only named in the manifest; nobody reads them.
+2. **It lands in the mail room inbox** as a box on the floor, and the agent walks over to
+   collect it (as soon as they're free; a pitch of their own is put aside for it). A worker's
+   goes to their manager.
+3. **They read it before touching anything**: the manifest, then the brief, then only the files
+   they need, plus the project's `CLAUDE.md`. This runs read-only, at the *answers* effort from
+   *Pace & usage*. If they can't tell which project it's for, they ask you.
+4. **They bring you a plan**, like a pitch: what the package is, what will change in the
+   project, what they won't touch, and what only you can decide (with their suggestion).
+   *Approve* builds it as planned with those suggestions; typing in the pitch box changes the
+   plan (they come back with a new one); *Don't approve* puts the package aside.
+5. **They build it the usual way**: on a branch, following the project's `CLAUDE.md`, with
+   screenshots or test output in their report. Nothing is committed or pushed until you say so.
+   Once it's built in, they write the package's rules (style, file layout, how to regenerate)
+   into the project's `CLAUDE.md` so later agents follow them without the package.
+
+**HANDOFF.md** at a package's root is its brief: the goal, the decisions already made (not to
+be redesigned), the files that matter, the files to ignore, and what "done" looks like. Without
+one they read `PROMPT.md`, then the README. A package with neither shows **Make a hand-off** on
+its chip, a small form (goal, decisions, done when) that adds a HANDOFF.md to the copy; *Settings
+→ Hand-offs → Make a hand-off...* writes one into a folder of yours.
+
 ### Teams
 
 *New team...* groups people you've hired: one **manager** and any number of **workers**.
@@ -136,7 +168,9 @@ permission prompts:
   conversation.
 
 **Pictures:** paste (Ctrl+V) or drop pictures into an agent's message box, the "do this
-instead" box on a pitch, or a new team's task. They go to Claude along with your words.
+instead" box on a pitch, or a new team's task. They go to Claude along with your words. Drop a
+folder, or any file that isn't a picture, and it becomes a package to hand over instead (see
+*Hand-offs*); pictures dropped along with it go into the package.
 
 **Shells:** the terminal view is nothing but real terminals: bash in WSL on Windows (it
 needs `python3` there, which Ubuntu has), so `cd`, `ls` and everything else work. Open as many
@@ -291,5 +325,6 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 - `src/ui/windows.ts`: Settings and the Work Board.
 - `src/ui/deck.ts`, `src/ui/shell.ts`, `electron/shell.mjs`: the terminal view and its shells, which outlive the app.
 - `src/agents/pace.ts`: the *Pace & usage* presets.
-- `src/ui/paste.ts`: pasting and dropping pictures into text boxes.
+- `src/ui/paste.ts`: pasting and dropping pictures into text boxes, and packages to hand over (the chip, the HANDOFF.md form).
+- `electron/handoff.mjs`: copies a hand-off into the app's data, leaves secret files out, and writes its MANIFEST.md and HANDOFF.md.
 - `src/audio/lofi.ts`: the generated lo-fi music.

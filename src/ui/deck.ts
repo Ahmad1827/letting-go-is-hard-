@@ -5,6 +5,7 @@ import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
 import { NAMES, panels, type PanelName } from './panels';
 import { savedTheme, THEMES, type TermTheme } from './pixels';
 import { closeShell, mountShell, nameOf, newShellId, runningShells, shellFor } from './shell';
+import { onDropTo } from './paste';
 
 /**
  * The terminal view: nothing but shells (see shell.ts), as many as you open
@@ -409,6 +410,8 @@ function whoMenu(who: string, x: number, y: number) {
 function whoItem(who: string, label: string, dot: string | undefined, detail: string) {
   const b = el('button', `side-who${who.startsWith('t:') ? ' team' : ''}`);
   b.draggable = true;
+  // files dropped on them open their terminal in a shell, with the package in the message box
+  b.dataset.dropTo = who;
   if (dot) {
     const d = el('span', 'dot');
     d.style.background = dot;
@@ -568,6 +571,11 @@ function dragScroll(bar: HTMLElement) {
 }
 
 export function initDeck() {
+  onDropTo((who) => {
+    if (!on || !shellIds || !nameOf(who)) return null;
+    place(who);
+    return zoomed ? tiles.get(zoomed)?.box ?? null : null;
+  });
   // the tab bar starts right of the icon bar, however wide that is
   const dockBar = byId('dock');
   new ResizeObserver(() => deck().style.setProperty('--dock-w', `${dockBar.offsetWidth}px`)).observe(dockBar);

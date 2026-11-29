@@ -1,5 +1,5 @@
 // The only bridge between the office page and the machine. Kept small on purpose.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('office', {
   listProjects: () => ipcRenderer.invoke('projects:list'),
@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld('office', {
     onBackground: (cb) => ipcRenderer.on('app:background', (_e, on) => cb(on)),
     /** Everyone has finished while in the background. */
     allDone: () => ipcRenderer.send('app:all-done'),
+  },
+  /** Packages of work handed to an agent: files, folders or links (see electron/handoff.mjs). */
+  handoff: {
+    /** Where a dropped file or folder is on disk. */
+    pathOf: (file) => webUtils.getPathForFile(file),
+    inspect: (paths) => ipcRenderer.invoke('handoff:inspect', paths),
+    create: (req) => ipcRenderer.invoke('handoff:create', req),
+    pickFolder: () => ipcRenderer.invoke('handoff:pick-folder'),
+    writeBrief: (folder, brief) => ipcRenderer.invoke('handoff:write-brief', folder, brief),
   },
   /** A real shell (bash in WSL on Windows) for the terminal view. */
   shell: {

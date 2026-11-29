@@ -7,6 +7,7 @@ import { findApps } from './apps.mjs';
 import { startScreen } from './screen.mjs';
 import { listProjects } from './projects.mjs';
 import { setupShell } from './shell.mjs';
+import { setupHandoff } from './handoff.mjs';
 import { loadSettings, saveSettings, settings, testEngine } from './settings.mjs';
 import { planUsage } from './usage.mjs';
 
@@ -159,6 +160,7 @@ ipcMain.on('app:all-done', () => {
 });
 const agents = setupAgents(ipcMain, () => win);
 const shells = setupShell(ipcMain, () => win);
+setupHandoff(ipcMain, () => win);
 app.on('before-quit', () => {
   agents.stopAll();
   shells.stopAll();

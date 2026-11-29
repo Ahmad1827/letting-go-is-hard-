@@ -9,10 +9,11 @@ import { Agent } from '../agents/Agent';
 import { DEFAULT_SETTINGS, type Crew, type CrewHooks, type CrewSave } from '../agents/crew';
 import { RealCrew, type AgentBridge } from '../agents/real';
 import { Sim } from '../agents/sim';
-import type { AgentEvent, Ask, Decision, Idea, Picture, ProjectInfo, Role, Settings, Team, TermEntry, TermLine } from '../agents/types';
+import type { AgentEvent, Ask, Decision, Handoff, Idea, Picture, ProjectInfo, Role, Settings, Team, TermEntry, TermLine } from '../agents/types';
 import type { AgentView, ApprovalView, PitchView } from '../ui/hud';
+import { onOfficeDrop } from '../ui/paste';
 import {
-  BAND_ROWS, BOSS_MONITOR, COLS, ELEVATORS, HEIGHT, OUTBOX, ROWS, TILE, WIDTH, desks, props, rooms, spots, walls,
+  BAND_ROWS, BOSS_MONITOR, COLS, ELEVATORS, HEIGHT, INBOX, OUTBOX, ROWS, TILE, WIDTH, desks, props, rooms, spots, walls,
   type Tile,
 } from '../world/map';
 
@@ -85,7 +86,7 @@ function mergeTiles(tiles: [number, number][]): [number, number, number, number]
 }
 
 /** At their PC: how they sit (typing or not) and what their screen shows, per activity. */
-const AT_PC: Record<Exclude<AgentEvent['activity'], 'queued' | 'pitching'>, ['stand' | 'type', string]> = {
+const AT_PC: Record<Exclude<AgentEvent['activity'], 'queued' | 'pitching' | 'collecting'>, ['stand' | 'type', string]> = {
   thinking: ['stand', 'desktop'],
   reading: ['type', 'scr-code'],
   writing: ['type', 'scr-code'],
@@ -132,6 +133,8 @@ export class OfficeScene extends Phaser.Scene {
   /** Order of terminal lines across the whole office, so a team's terminals interleave correctly. */
   private termN = 0;
   private papers: Phaser.GameObjects.Image[] = [];
+  /** Packages handed over and not yet collected, in the mail room's inbox. */
+  private parcels: Phaser.GameObjects.Image[] = [];
   private shipped = 0;
   private selected: string | null = null;
   private dirty = true;
@@ -189,6 +192,7 @@ export class OfficeScene extends Phaser.Scene {
         this.dirty = true;
         bus.emit('teams', list);
       },
+      parcels: (n) => this.showParcels(n),
       allDone: () => {
         // the app quits right after this: remember that everyone went home
         this.save();
@@ -274,7 +278,14 @@ export class OfficeScene extends Phaser.Scene {
       void this.loadProjects();
     });
     bus.on('app:close', () => this.office()?.app?.close());
-    bus.on('team:create', ({ pictures, ...t }: Omit<Team, 'id'> & { pictures?: Picture[] }) => this.crew.createTeam(t, pictures));
+    bus.on('team:create', ({ pictures, handoff, ...t }: Omit<Team, 'id'> & { pictures?: Picture[]; handoff?: Handoff | null }) => this.crew.createTeam(t, pictures, handoff));
+    // a package handed over: to someone, or to a team (its manager plans it)
+    bus.on('handoff', ({ id, teamId, text, pictures, handoff }: { id?: string; teamId?: string; text: string; pictures?: Picture[]; handoff: Handoff }) => {
+      const to = id ?? this.teamList.find((t) => t.id === teamId)?.manager;
+      if (to && this.agents.has(to)) this.crew.handOff(to, handoff, text, pictures);
+    });
+    // files dropped on someone, or on their desk, go to them
+    onOfficeDrop((x, y) => this.whoIsAt(x, y));
     bus.on('team:disband', (id: string) => this.crew.disbandTeam(id));
     bus.on('team:join', ({ id, team, role }: { id: string; team: string; role: Role }) => this.crew.joinTeam(id, team, role));
     bus.on('team:leave', (id: string) => this.crew.leaveTeam(id));
@@ -741,6 +752,13 @@ export class OfficeScene extends Phaser.Scene {
       a.goTo(place <= spots.line.length ? spots.line[place - 1] : a.desk.seat, settle);
     } else if (ev.activity === 'pitching') {
       a.goTo(spots.pitch, settle);
+    } else if (ev.activity === 'collecting') {
+      // to the inbox, a spot each if several go at once
+      const others = [...this.agents.values()].filter((o) => o !== a && o.activity === 'collecting').length;
+      a.goTo(spots.inbox[others % spots.inbox.length], () => {
+        a.setPose('stand');
+        settle();
+      });
     } else {
       const [pose, show] = AT_PC[ev.activity];
       a.goTo(a.desk.seat, () => {
@@ -765,6 +783,42 @@ export class OfficeScene extends Phaser.Scene {
     this.shipped++;
     bus.emit('shipped', this.shipped);
     this.addPaper();
+  }
+
+  /** The packages lying in the inbox, waiting to be collected. */
+  private showParcels(n: number) {
+    const shown = Math.min(n, 6);
+    while (this.parcels.length > shown) this.parcels.pop()?.destroy();
+    while (this.parcels.length < shown) {
+      const i = this.parcels.length;
+      // two rows of three, the newest on top
+      const x = INBOX.x + (i % 3) * 22 - (i >= 3 ? 11 : 0), y = INBOX.y - Math.floor(i / 3) * 12;
+      this.parcels.push(this.add.image(x, y, 'parcel').setOrigin(0.5, 1).setDepth(INBOX.y + i * 0.01));
+    }
+  }
+
+  /** Who is at this point on the screen: someone's character, or else whoever's desk it is. */
+  private whoIsAt(clientX: number, clientY: number): string | null {
+    const canvas = this.game.canvas.getBoundingClientRect();
+    const cam = this.cameras.main;
+    const sx = ((clientX - canvas.left) / canvas.width) * this.scale.width;
+    const sy = ((clientY - canvas.top) / canvas.height) * this.scale.height;
+    const p = cam.getWorldPoint(sx, sy);
+    let best: string | null = null;
+    let near = Infinity;
+    for (const a of this.agents.values()) {
+      if (this.leaving.has(a)) continue;
+      const b = a.sprite.getBounds();
+      if (b.contains(p.x, p.y)) return a.id;
+      // their desk: around the seat they work at
+      const seat = { x: (a.desk.seat.x + 0.5) * TILE, y: (a.desk.seat.y + 0.5) * TILE };
+      const d = Math.hypot(seat.x - p.x, seat.y - p.y);
+      if (d < 2 * TILE && d < near) {
+        near = d;
+        best = a.id;
+      }
+    }
+    return best;
   }
 
   /** One more finished job on the pile in the outbox. */

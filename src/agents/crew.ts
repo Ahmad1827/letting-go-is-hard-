@@ -1,5 +1,5 @@
 import { PACE_DEFAULTS } from './pace';
-import type { AgentEvent, AgentStatus, Decision, Idea, Phase, Picture, ProjectInfo, Role, Settings, Team, TermLine } from './types';
+import type { AgentEvent, AgentStatus, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Role, Settings, Team, TermLine } from './types';
 
 /** One of the plan's usage windows, as Claude Code reports it. */
 export interface UsageWindow { utilization: number; resetsAt: number }
@@ -50,6 +50,10 @@ export interface StaffSave {
   inbox?: string[];
   /** Teammates' messages waiting for their next session. */
   mail?: string[];
+  /** Packages waiting in the mail room for them. */
+  parcels?: Handoff[];
+  /** The package they're planning, until the plan is decided. */
+  parcel?: Handoff | null;
 }
 
 /** A team as remembered, with its job if it had one going. */
@@ -77,6 +81,8 @@ export interface CrewHooks {
   limits(l: Limits): void;
   /** The teams changed. */
   teams(list: Team[]): void;
+  /** How many packages are lying in the mail room's inbox, waiting to be collected. */
+  parcels(n: number): void;
   /** Working in the background and everyone has finished. */
   allDone(): void;
 }
@@ -107,6 +113,12 @@ export interface Crew {
   decide(agentId: string, d: Decision): void;
   /** A message from the owner, typed in the Properties panel. */
   say(agentId: string, text: string, pictures?: Picture[]): void;
+  /**
+   * Hand them a package of work (see Handoff): it lands in the mail room's
+   * inbox, they collect it when they're free, read it, and bring the owner a
+   * plan to approve like a pitch. A worker's goes to their manager.
+   */
+  handOff(agentId: string, handoff: Handoff, text: string, pictures?: Picture[]): void;
   setModel(agentId: string, model: string): void;
   modelOf(agentId: string): string;
   /** Choose which installed skills this agent may use. */
@@ -129,7 +141,7 @@ export interface Crew {
   /** Stop whatever the agent is doing right now. */
   interrupt(agentId: string): void;
   /** Group agents under a manager. With a task they start on it; without one the manager pitches. */
-  createTeam(team: Omit<Team, 'id'>, pictures?: Picture[]): void;
+  createTeam(team: Omit<Team, 'id'>, pictures?: Picture[], handoff?: Handoff | null): void;
   /** Everyone goes back to working on their own. */
   disbandTeam(teamId: string): void;
   /** Put someone on a team: as a worker, or as its manager (the old manager becomes a worker). */

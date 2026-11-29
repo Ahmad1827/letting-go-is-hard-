@@ -9,7 +9,9 @@ export type AgentActivity =
   /** In the owner's office, pitching an idea. */
   | 'pitching'
   /** On a team, at their desk waiting for the manager to hand them something. */
-  | 'standby';
+  | 'standby'
+  /** Walking to the mail room to pick up a package the owner handed over. */
+  | 'collecting';
 
 export interface AgentEvent {
   agentId: string;
@@ -70,6 +72,49 @@ export interface Idea {
   orders?: string;
   /** Pictures the owner pasted along with those words. */
   pictures?: Picture[];
+  /** The package this plan is for, when the owner handed one over. */
+  handoff?: Handoff;
+  /** A hand-off plan: what in the project it won't touch. */
+  untouched?: string[];
+  /** A hand-off plan: what only the owner can decide, each with the agent's suggestion. Approving the plan takes the suggestions. */
+  decisions?: string[];
+}
+
+/**
+ * A package of work the owner handed over: files, a folder or links (a
+ * claude.ai artifact, say), copied into a hand-off folder in the app's data
+ * with a MANIFEST.md. See electron/handoff.mjs.
+ */
+export interface Handoff {
+  id: string;
+  /** The hand-off folder: MANIFEST.md, and what was handed over under package/. */
+  dir: string;
+  /** What it's called: the dropped folder or file, or the link. */
+  name: string;
+  /** The brief inside it (HANDOFF.md, else PROMPT.md, else a README), relative to package/. */
+  brief: string | null;
+  /** Files copied in. */
+  files: number;
+  /** Big binary files referenced where they are instead of copied. */
+  linked: number;
+  /** Secret files (.env, keys, .ssh...) left out: never copied or read. */
+  skipped: string[];
+  /** Links handed over (claude.ai artifacts and the like). */
+  links: string[];
+  /** The owner's words that came with it. */
+  message: string;
+  /** The project the owner named, if they did. */
+  project: string | null;
+  at: number;
+}
+
+/** What the "Make a hand-off" form writes into HANDOFF.md. */
+export interface HandoffBrief {
+  goal: string;
+  decisions: string;
+  files?: string;
+  ignore?: string;
+  done: string;
 }
 
 /** The owner's answer to a pitch. */

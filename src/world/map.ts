@@ -206,6 +206,8 @@ place('fax', 30, 20);
 place('cubbies', 36, 20, 37, 20);
 place('table', 32, 23, 34, 23);
 export const OUTBOX = { left: 33.5 * TILE - 64, top: 24 * TILE - 40 };
+/** The inbox: packages the owner hands over wait on the floor in front of the cubbies. */
+export const INBOX = { x: 35.6 * TILE, y: 21.9 * TILE };
 place('plant', 38, 25);
 
 // ---------------------------------------------------------------- where agents go
@@ -221,6 +223,8 @@ export const spots = {
   /** The line outside the owner's door; whoever is first goes in next. */
   line: row(10, [32, 31, 30], 'right'),
   outbox: row(22, [33, 32, 34], 'down'),
+  /** In front of the inbox, collecting a package. */
+  inbox: row(22, [36, 37, 35], 'up'),
   lounge: [
     { x: 1, y: 23, face: 'right' },
     { x: 4, y: 23, face: 'left' },

@@ -1,7 +1,7 @@
 import { OWNER } from '../owner';
 import { DEFAULT_SETTINGS, engineIn, teamId, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
-import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
+import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
 /**
  * Real agents: each employee is a headless Claude Code session started by the
@@ -144,6 +144,13 @@ interface Staff {
   stuck?: Idea | null;
   /** Answering the owner about that finished job, not doing a new one: what they asked. */
   followUp: string | null;
+  /** Packages handed to them, waiting in the mail room until they're free. */
+  parcels: Handoff[];
+  /** The package they've picked up and are planning, until the owner decides on the plan. */
+  parcel: Handoff | null;
+  /** On the way to the mail room to collect it. */
+  collecting: boolean;
+  collectTimer?: number;
 }
 
 /** A finished job: where it happened and the conversation that did it (plus the team's job, for a manager). */
@@ -263,8 +270,11 @@ Keep to the size ${OWNER} asked for: a prototype, a mock-up or a quick version m
 Work out which project folder it is about (or pick a short folder name if it's a new project) and reply with only a pitch block describing the job. Don't explore much; you'll start right away.
 ${PITCH_FORMAT}`;
 
-const WORK_PROMPT = (name: string, isNew: boolean) => `You are ${name}, a software engineer in ${OWNER}'s office. ${OWNER} approved this work and you are now building it${isNew ? ', starting a brand-new project in this folder' : ' in a git worktree on its own branch'}.
-Rules: only change files inside the current folder (reading and searching anywhere on the PC is fine); keep changes focused; ${COMMIT_RULES}; never switch branches.
+/** A hand-off is looked at before anything is committed: nothing goes into git until the owner says so. */
+const NO_COMMIT = `don't commit and never push: leave your changes uncommitted on this branch so ${OWNER} can look at them (screenshots included) first, and say that in your summary; commit only when ${OWNER} says so, using the repository's configured git user and never adding Co-Authored-By lines or mentioning Claude or AI`;
+
+const WORK_PROMPT = (name: string, isNew: boolean, handoff = false) => `You are ${name}, a software engineer in ${OWNER}'s office. ${OWNER} approved this work and you are now building it${isNew ? ', starting a brand-new project in this folder' : ' in a git worktree on its own branch'}.
+Rules: only change files inside the current folder (reading and searching anywhere on the PC is fine); keep changes focused; ${handoff ? NO_COMMIT : COMMIT_RULES}; never switch branches.
 When you're done, reply with a short summary of what you changed and anything ${OWNER} should check.
 ${OWNER} may message you while you work; answer briefly and take it into account.`;
 
@@ -298,6 +308,43 @@ const RESUME_RESEARCH = `You were paused (the office closed, or ${OWNER} put you
 
 const LOOK_AROUND = 'Have a look around and pitch one idea.';
 
+/** The plan for a hand-off: the pitch block, with what it won't touch and what only the owner can decide. */
+const HANDOFF_PLAN_FORMAT = `\`\`\`pitch
+{"project": "<the project's sub-folder name, or a short new folder name>", "title": "<short title>", "summary": "<2-3 sentences: what the package is and what it becomes in the project>", "steps": ["<what will change in the project>", "..."], "untouched": ["<what you will not touch>", "..."], "decisions": ["<a decision only ${OWNER} can make, with your suggestion>", "..."]}
+\`\`\``;
+
+/** Reading a package the owner handed over, and coming back with a plan. */
+const HANDOFF_PLAN_PROMPT = (name: string, workers: string[]) => `You are ${name}, ${workers.length ? `a manager in ${OWNER}'s office leading a team (${workers.join(', ')})` : `a software engineer in ${OWNER}'s office`}. ${OWNER} handed you a package of work: something made outside the office (art, a design, a script...) to build into one of their projects. It's in the current folder: MANIFEST.md lists it, and the files are under package/.
+Right now you are planning, not building: do not create, edit, move or delete anything anywhere, and only run read-only commands.
+How to read it, cheaply:
+1. MANIFEST.md first, then the brief it names (HANDOFF.md, else PROMPT.md, else the README). A HANDOFF.md says the goal, the decisions already made (don't redesign them), the files that matter, the files to ignore, and what "done" looks like.
+2. Then only the files you need to understand it. Don't read every file in a big package, and never read the secret files the manifest says were left out.
+3. A claude.ai artifact link in the manifest: read it with the Artifact tool (action "read") if you have it; if you don't, say so in your plan.
+4. Work out which project it goes into: the one ${OWNER} named, else the one the brief or the message points to (the projects are summed up below). Read that project's CLAUDE.md and README, and only the parts of it the work touches. If you really can't tell which project, ask ${OWNER} with AskUserQuestion.
+Then bring ${OWNER} a short plan, ending your reply with exactly one block like this:
+${HANDOFF_PLAN_FORMAT}
+Keep it short: summary = what the package is; steps = what will change in the project (moving files in, code changes, how you'll check it, updating the project's CLAUDE.md with the package's rules); untouched = what you won't touch (other people's uncommitted changes, parts of the project it doesn't need); decisions = only what ${OWNER} has to decide, each with your suggestion (approving the plan takes your suggestions).
+Nothing gets built until ${OWNER} approves the plan.`;
+
+/** Picking the package up: what to read, and the owner's words. */
+const HANDOFF_PICKUP = (h: Handoff) => `${OWNER} handed you a package: ${h.name}.${h.message.trim() ? `\n\n${OWNER}'s words: "${h.message.trim()}"` : ''}${h.project ? `\n\nThe project ${OWNER} named: ${h.project}.` : ''}
+Start with MANIFEST.md${h.brief ? `, then package/${h.brief}` : ''}.${h.links.length ? ` Links handed over: ${h.links.join(', ')}.` : ''}`;
+
+/** The owner answered the plan with changes: a new plan, not the build. */
+const HANDOFF_REPLAN = (text: string) => `${OWNER} read your plan and says: "${text}"
+
+Change the plan to match (read more of the package or the project only if you need to), and end with the revised pitch block. Still don't build anything.`;
+
+/** How approved work on a hand-off is done, on top of the usual rules. */
+const HANDOFF_WORK = (idea: Idea) => {
+  const h = idea.handoff!;
+  return `\n\nThis job builds in a package ${OWNER} handed over. The package: ${h.dir}/package (MANIFEST.md in ${h.dir} lists it${h.brief ? `; the brief is package/${h.brief}` : ''}${h.links.length ? `; links: ${h.links.join(', ')}` : ''}).${idea.decisions?.length ? `\n${OWNER} approved the plan, so these go as you suggested:\n${idea.decisions.map((d) => `- ${d}`).join('\n')}` : ''}${idea.untouched?.length ? `\nDon't touch:\n${idea.untouched.map((d) => `- ${d}`).join('\n')}` : ''}
+How to do it:
+- Follow the project's CLAUDE.md. Copy what the project needs out of the package; never change the package itself. Don't read the secret files the manifest says were left out.
+- Show that it works: run it, and put screenshots (their paths) or test output in your report.
+- When it's built in, write the package's rules into the project's CLAUDE.md (create one at its root if there isn't one): the look or style rules, the file layout, how to regenerate what was generated, which file does what, and what not to redesign without asking ${OWNER}. Keep it short; later agents will follow it without the package.`;
+};
+
 /** The owner talking to someone with nothing on. */
 const CHAT = (text: string) => `${OWNER} says: ${text}
 
@@ -308,6 +355,8 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 
 export class RealCrew implements Crew {
   readonly real = true;
+  /** Pictures that came with a package, by its id (kept out of the save: they're big). */
+  private readonly parcelPics = new Map<string, Picture[]>();
   autoApprove = false;
   private current: Settings = DEFAULT_SETTINGS;
   get settings() {
@@ -343,7 +392,7 @@ export class RealCrew implements Crew {
       pitched: false, orders: null, ordersPictures: [], team: null, role: null, assignment: null, desk: null,
       activity: 'idle', lastShown: 0, usage: { tokens: 0, cost: 0 }, sessionCost: 0,
       session: null, launchCwd: '', resumeNext: false, context: 0, handoff: null, handover: 0, queued: [], later: [], lastReport: null, retry: null, held: null, inbox: [], live: '', turnTokens: 0, tools: new Map(),
-      mail: [], lastCfg: null, last: null, followUp: null,
+      mail: [], lastCfg: null, last: null, followUp: null, parcels: [], parcel: null, collecting: false,
     };
   }
 
@@ -357,6 +406,7 @@ export class RealCrew implements Crew {
         idea: noPictures(s.idea),
         work: s.workCwd ? { cwd: s.workCwd, mode: s.workMode } : null,
         desk: s.desk, assignment: s.assignment, session: s.session, context: s.context, lastReport: s.lastReport, held: s.held, inbox: s.inbox, mail: s.mail, orders: s.orders, last: s.last,
+        parcels: s.parcels, parcel: s.parcel,
       })),
       teams: [...this.teams.values()].map(({ job, ...t }) => ({ ...t, job: job && { ...job, idea: noPictures(job.idea) } })),
     };
@@ -368,6 +418,7 @@ export class RealCrew implements Crew {
         ...this.fresh(p.name), engine: p.engine, model: p.model, skills: p.skills ?? [], ideas: p.ideas ?? false, frugal: p.frugal ?? false, usage: { ...p.usage }, seen: new Set(p.seen),
         idea: p.idea, workCwd: p.work?.cwd ?? null, workMode: p.work?.mode ?? 'default', desk: p.desk as WorkPlace | null, assignment: p.assignment,
         session: p.session ?? null, resumeNext: !!p.session, context: p.context ?? UNKNOWN, lastReport: p.lastReport ?? null, held: p.held ?? null, inbox: p.inbox ?? [], mail: p.mail ?? [], orders: p.orders ?? null, last: (p.last as LastJob | null) ?? null,
+        parcels: p.parcels ?? [], parcel: p.parcel ?? null,
         ...(p.held ? { phase: 'held' as Phase } : {}),
       });
     }
@@ -378,6 +429,7 @@ export class RealCrew implements Crew {
       for (const id of members) Object.assign(this.staff.get(id)!, { team: t.id, role: id === t.manager ? 'manager' : 'worker' });
     }
     this.pushTeams();
+    this.pushParcels();
     // back to work once settings and projects are in; everyone at once would be a stampede of Claude Code start-ups
     void Promise.resolve(ready).then(() =>
       save.staff.forEach((p, i) =>
@@ -491,8 +543,12 @@ export class RealCrew implements Crew {
       this.setPhase(s, 'work');
       this.note(agentId, `Picking "${s.idea.title}" back up`);
       this.emitNow(agentId, 'thinking', `Back on "${s.idea.title}"`);
-      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !s.idea.path);
+      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !s.idea.path, !!s.idea.handoff);
       this.launch(agentId, { cwd: s.workCwd, system, prompt: `${jobBrief(s.idea)}\n\n${RESUME}`, mode: this.workMode(s.workMode) });
+    } else if (phase === 'research' && s.parcel) {
+      // reading a package when the office closed: read it again
+      this.note(agentId, `Back to reading ${s.parcel.name}`);
+      this.plan(agentId);
     } else if ((phase === 'queued' || phase === 'pitching') && s.idea) {
       // still has the idea: straight back in line
       this.setPhase(s, 'queued');
@@ -530,6 +586,7 @@ export class RealCrew implements Crew {
 
   settled(agentId: string) {
     const s = this.staff.get(agentId);
+    if (s?.collecting) return this.collected(agentId);
     if (!s || s.phase !== 'queued' || this.line[0] !== agentId || !s.idea || s.pitched) return;
     s.pitched = true;
     this.hooks.pitch(agentId, s.idea);
@@ -611,9 +668,14 @@ export class RealCrew implements Crew {
     this.leaveLine(agentId);
     const idea = s.idea;
     s.seen.add(idea.title);
+    if (idea.handoff && d.kind === 'instead') return this.replan(agentId, d.text, d.pictures ?? []);
+    if (idea.handoff) s.parcel = null;
     if (d.kind === 'approve') {
       this.note(agentId, `${OWNER} approved "${idea.title}"`);
       void this.startWork(agentId, idea);
+    } else if (idea.handoff && d.kind === 'reject') {
+      this.note(agentId, `${OWNER} passed on the plan for ${idea.handoff.name}; the package is put aside`);
+      this.idle(agentId, 'Put the package aside. Hand it over again, or message them, to have another go.');
     } else if (d.kind === 'reject') {
       this.note(agentId, `${OWNER} passed on "${idea.title}"`);
       // the next idea waits until they've been left with nothing to do for a while again
@@ -627,11 +689,117 @@ export class RealCrew implements Crew {
     }
   }
 
+  // ---------------------------------------------------------------- hand-offs
+
+  handOff(agentId: string, handoff: Handoff, text: string, pictures: Picture[] = []): void {
+    const s = this.staff.get(agentId);
+    if (!s) return;
+    // workers take their work from the manager: the package goes to them
+    const team = this.teamOf(s);
+    if (s.role === 'worker' && team) {
+      this.note(agentId, `${OWNER} handed over ${handoff.name}; it goes to ${this.nameOf(team.manager)}, who plans the team's work`);
+      return this.handOff(team.manager, handoff, text, pictures);
+    }
+    const bits = [`${handoff.files} file${handoff.files === 1 ? '' : 's'}`, ...(handoff.brief ? [`brief ${handoff.brief}`] : []), ...(handoff.links.length ? [`${handoff.links.length} link${handoff.links.length === 1 ? '' : 's'}`] : []), ...(handoff.skipped.length ? [`${handoff.skipped.length} secret file${handoff.skipped.length === 1 ? '' : 's'} left out`] : [])];
+    this.note(agentId, `${OWNER} handed over a package: ${handoff.name} (${bits.join(', ')})${pictureNote(pictures)}`, { k: 'user', text: `▤ ${handoff.name} (${bits.join(', ')})${text ? `\n${text}` : ''}`, pics: pictures.length });
+    this.parcelPics.set(handoff.id, pictures);
+    s.parcels.push(handoff);
+    this.pushParcels();
+    if (this.freeFor(s)) this.collect(agentId);
+    else this.note(agentId, `It's in the mail room; ${s.name} collects it once ${s.held ? "they're back" : 'free'}`);
+  }
+
+  /** Free to pick up a package now: nothing the owner approved or asked is under way. */
+  private freeFor(s: Staff) {
+    if (s.held || this.background || s.parcel) return false;
+    if (s.phase === 'idle' || s.phase === 'break' || s.phase === 'home') return true;
+    // looking for an idea of their own, or with their own idea in line: the package comes first
+    if (s.phase === 'research') return !s.orders && !s.chatting;
+    if (s.phase === 'queued' || s.phase === 'pitching') return true;
+    return s.phase === 'stopped' && !s.idea;
+  }
+
+  /** Off to the mail room to pick up the next package. */
+  private collect(agentId: string) {
+    const s = this.staff.get(agentId)!;
+    const h = s.parcels.shift();
+    if (!h) return;
+    window.clearTimeout(s.breakTimer);
+    window.clearTimeout(s.restTimer);
+    s.resting = null;
+    if (s.alive) this.stopProc(agentId);
+    s.alive = false;
+    if (this.line.includes(agentId)) {
+      if (s.idea) this.note(agentId, `Put "${s.idea.title}" aside for the package`);
+      this.leaveLine(agentId);
+    }
+    s.idea = null;
+    s.pitched = false;
+    s.nudged = false;
+    s.orders = null;
+    s.chatting = null;
+    s.permissions = [];
+    s.resumeNext = false;
+    s.parcel = h;
+    s.collecting = true;
+    this.setPhase(s, 'research');
+    this.emitNow(agentId, 'collecting', `Collecting ${h.name} from the mail room`);
+    // the walk ends in settled(); if it never does (no character to walk), carry on anyway
+    window.clearTimeout(s.collectTimer);
+    s.collectTimer = window.setTimeout(() => this.collected(agentId), 25_000);
+  }
+
+  /** Got it: back to the desk to read it and work out a plan. */
+  private collected(agentId: string) {
+    const s = this.staff.get(agentId);
+    if (!s?.collecting || !s.parcel) return;
+    s.collecting = false;
+    window.clearTimeout(s.collectTimer);
+    this.pushParcels();
+    this.note(agentId, `Picked up ${s.parcel.name}; reading it`);
+    this.plan(agentId);
+  }
+
+  /** Read the package (read-only, at the "answers" effort) and come back with a plan. */
+  private plan(agentId: string, message?: Content) {
+    const s = this.staff.get(agentId)!;
+    const h = s.parcel!;
+    this.setPhase(s, 'research');
+    s.idea = null;
+    s.nudged = false;
+    s.pitched = false;
+    const team = this.leads(s);
+    const system = HANDOFF_PLAN_PROMPT(s.name, team ? team.workers.map((w) => this.nameOf(w)) : []);
+    const prompt = message ?? content(`${HANDOFF_PICKUP(h)}${this.projectsBrief()}`, this.parcelPics.get(h.id) ?? []);
+    // a link to read needs the full toolset (the Artifact tool); otherwise a lean, cheap session
+    this.launch(agentId, { cwd: h.dir, model: s.model || undefined, system, prompt, mode: 'default', lean: !h.links.length, effort: this.quickEffort });
+    this.emitNow(agentId, 'reading', `Reading ${h.name}`);
+  }
+
+  /** The owner answered the plan with changes: same conversation, a revised plan. */
+  private replan(agentId: string, text: string, pictures: Picture[]) {
+    const s = this.staff.get(agentId)!;
+    this.note(agentId, `${OWNER} on the plan: ${text}${pictureNote(pictures)}`, { k: 'user', text, pics: pictures.length });
+    s.parcel = s.idea?.handoff ?? s.parcel;
+    if (!s.parcel) return;
+    s.resumeNext = !!s.session && s.session.cwd === s.parcel.dir;
+    this.plan(agentId, content(s.resumeNext ? HANDOFF_REPLAN(text) : `${HANDOFF_PICKUP(s.parcel)}${this.projectsBrief()}\n\n${HANDOFF_REPLAN(text)}`, pictures));
+  }
+
+  /** How many packages are in the mail room: waiting, or not yet picked up. */
+  private pushParcels() {
+    let n = 0;
+    for (const s of this.staff.values()) n += s.parcels.length + (s.collecting ? 1 : 0);
+    this.hooks.parcels(n);
+  }
+
   say(agentId: string, text: string, pictures: Picture[] = []) {
     const s = this.staff.get(agentId);
     if (!s) return;
     // talking to someone with a pitch waiting means "not that, do this instead"
     if (s.pitched || (s.phase === 'queued' && s.idea)) return this.decide(agentId, { kind: 'instead', text, pictures });
+    // a package they couldn't make a plan for: try again, with these words
+    if (s.parcel && !s.alive && !s.collecting && !s.held && (s.phase === 'idle' || s.phase === 'stopped')) return this.replan(agentId, text, pictures);
     if (s.held) {
       this.note(agentId, `${OWNER}: ${text} (on hold; they'll get this when reopened)`, { k: 'user', text });
       this.hooks.term(agentId, { k: 'note', text: "On hold: they'll get this when reopened" });
@@ -891,7 +1059,7 @@ export class RealCrew implements Crew {
 
   // ---------------------------------------------------------------- teams
 
-  createTeam(t: Omit<Team, 'id'>, pictures: Picture[] = []) {
+  createTeam(t: Omit<Team, 'id'>, pictures: Picture[] = [], handoff: Handoff | null = null) {
     const team: TeamState = { ...t, id: teamId(), job: null };
     const members = [t.manager, ...t.workers];
     for (const id of members) {
@@ -909,6 +1077,10 @@ export class RealCrew implements Crew {
     }
     for (const w of t.workers) this.standby(w);
     const m = this.staff.get(t.manager)!;
+    if (handoff) {
+      this.pushTeams();
+      return this.handOff(t.manager, handoff, t.task?.trim() ?? '', pictures);
+    }
     if (t.task?.trim()) {
       m.orders = t.task.trim();
       m.ordersPictures = pictures;
@@ -1194,6 +1366,8 @@ export class RealCrew implements Crew {
     const s = this.staff.get(agentId)!;
     if (s.role === 'worker') return this.standby(agentId);
     if (this.background) return this.goHome(agentId);
+    // free again with a package waiting in the mail room: that comes before anything of their own
+    if (prompt === undefined && !s.orders && s.parcels.length && !s.parcel && !s.held) return this.collect(agentId);
     // nothing asked of them: only go looking for ideas if that box is ticked, and only once they've been free a while
     if (prompt === undefined && !s.orders) {
       if (!s.ideas) return this.idle(agentId);
@@ -1280,6 +1454,7 @@ export class RealCrew implements Crew {
     this.setPhase(s, 'idle');
     this.emitNow(agentId, 'idle', detail);
     this.checkAllDone();
+    if (s.parcels.length && !s.parcel && !s.held && !this.background && s.role !== 'worker') this.collect(agentId);
   }
 
   /**
@@ -1289,6 +1464,7 @@ export class RealCrew implements Crew {
    */
   private rest(agentId: string, always = false) {
     const s = this.staff.get(agentId)!;
+    if (s.parcels.length && !s.parcel && !s.held && !this.background) return this.collect(agentId);
     const mins = Math.max(0, Number(this.settings.pitchAfterMin ?? 5) || 0);
     this.idle(agentId, `Free. Pitches an idea if nothing comes in for ${mins} min.`);
     // the clock starts now: a pitch only ever comes after a full stretch with nothing to do
@@ -1338,7 +1514,7 @@ export class RealCrew implements Crew {
       this.note(agentId, place.note);
       s.workCwd = place.cwd;
       s.workMode = place.mode;
-      this.launch(agentId, { cwd: place.cwd, model: s.model || undefined, system: WORK_PROMPT(s.name, !idea.path), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode) });
+      this.launch(agentId, { cwd: place.cwd, model: s.model || undefined, system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -1659,6 +1835,8 @@ export class RealCrew implements Crew {
       } else if (msg.ok && !s.nudged) {
         s.nudged = true;
         this.send(agentId, 'Please wrap up now and end with the ```pitch block.');
+      } else if (msg.ok && s.parcel) {
+        this.idle(agentId, `Couldn't make a plan for ${s.parcel.name}. Message them to try again.`);
       } else if (msg.ok) {
         this.note(agentId, "Couldn't come up with a pitch; taking a break");
         this.rest(agentId);
@@ -1709,7 +1887,7 @@ export class RealCrew implements Crew {
     const m = PITCH.exec(text);
     if (!m) return null;
     try {
-      const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[] };
+      const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[]; untouched?: string[]; decisions?: string[] };
       if (!raw.project || !raw.title) return null;
       const known = this.projects.find((p) => p.name === raw.project);
       const team = this.teamOf(s);
@@ -1721,6 +1899,11 @@ export class RealCrew implements Crew {
         steps: Array.isArray(raw.steps) ? raw.steps.map(String) : [],
         branch: branchFor(s.name, raw.title),
         team: team?.name,
+        ...(s.parcel ? {
+          handoff: s.parcel,
+          untouched: Array.isArray(raw.untouched) ? raw.untouched.map(String) : [],
+          decisions: Array.isArray(raw.decisions) ? raw.decisions.map(String) : [],
+        } : {}),
       };
     } catch {
       return null;
@@ -1884,7 +2067,7 @@ const pictureNote = (pictures?: Picture[]) => (pictures?.length ? ` [${pictures.
 function jobBrief(idea: Idea) {
   const plan = idea.steps.length ? `\n\nPlan:\n${idea.steps.map((t) => `- ${t}`).join('\n')}` : '';
   const orders = idea.orders ? `\n\n${OWNER}'s own words: "${idea.orders}"` : '';
-  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}`;
+  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}${idea.handoff ? HANDOFF_WORK(idea) : ''}`;
 }
 
 function rel(p: unknown, root: string) {

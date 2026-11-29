@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { OWNER } from '../owner';
 import { DEFAULT_SETTINGS, teamId, type Crew, type CrewHooks, type CrewSave } from './crew';
 import { ideaFor, ordered } from './ideas';
-import type { AgentActivity, AgentStatus, Decision, Idea, Phase, Picture, ProjectInfo, Role, Team } from './types';
+import type { AgentActivity, AgentStatus, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Role, Team } from './types';
 
 /**
  * Fake agents: they produce the same AgentEvents a real agent run will, so the
@@ -62,6 +62,11 @@ export class Sim implements Crew {
     if (this.runs.get(agentId)?.pitched) return this.decide(agentId, { kind: 'instead', text, pictures });
     this.hooks.note(agentId, `${OWNER}: ${text}${pictures.length ? ` [${pictures.length} picture(s)]` : ''}`, { k: 'user', text, pics: pictures.length });
     this.clock.delayedCall(800, () => this.note(agentId, "(Simulated agents can't chat. Open the desktop app for real ones.)"));
+  }
+
+  handOff(agentId: string, handoff: Handoff, text: string) {
+    this.hooks.note(agentId, `${OWNER} handed over ${handoff.name}${text ? `: ${text}` : ''}`, { k: 'user', text: `▤ ${handoff.name}${text ? `\n${text}` : ''}` });
+    this.clock.delayedCall(800, () => this.note(agentId, "(Simulated agents can't take hand-offs. Open the desktop app for real ones.)"));
   }
 
   setModel(agentId: string, model: string) {

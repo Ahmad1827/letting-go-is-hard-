@@ -511,23 +511,36 @@ class Term {
     if (stick) this.screen.scrollTop = this.screen.scrollHeight;
   }
 
+  /** Hand the package over: it goes to the mail room, and they come back with a plan. */
+  private async handOver(target: string | null, text: string) {
+    const handoff = await this.pics.takeHandoff(text);
+    if (!handoff) return this.print("Couldn't hand the package over (see the package above the prompt).");
+    bus.emit('handoff', { id: target ?? undefined, teamId: target ? undefined : this.teamId, text, pictures: this.pics.take(), handoff });
+  }
+
   /** Their idea, the way Claude Code shows a plan: yes, no, or type what to do instead. */
   private renderPitch(name: string, idea: Idea) {
     this.choice = Math.min(this.choice, 1);
     const head = el('div', 't-q-head');
-    head.append(el('span', 't-q-chip', 'Pitch'), el('span', 'dim', ` ${idea.project}${idea.path ? '' : ' (new project)'}`));
+    const plan = !!idea.handoff;
+    head.append(el('span', 't-q-chip', plan ? 'Hand-off plan' : 'Pitch'), el('span', 'dim', ` ${idea.project}${idea.path ? '' : ' (new project)'}${plan ? ` · from ${idea.handoff!.name}` : ''}`));
     const title = el('b', undefined, `${name}: ${idea.title}`);
     const body = el('div', 't-ask-what');
     body.append(md(idea.summary));
-    if (idea.steps.length) body.append(el('div', 'dim', idea.steps.map((t) => `  • ${t}`).join('\n')));
-    const options = ['Yes, go ahead', 'No, pass on it'].map((label, i) => {
+    const list = (label: string, items?: string[]) => items?.length && body.append(el('div', undefined, label), el('div', 'dim', items.map((t) => `  • ${t}`).join('\n')));
+    if (plan) {
+      list('What will change:', idea.steps);
+      list("Won't touch:", idea.untouched);
+      list('Yours to decide (yes takes the suggestions):', idea.decisions);
+    } else if (idea.steps.length) body.append(el('div', 'dim', idea.steps.map((t) => `  • ${t}`).join('\n')));
+    const options = (plan ? ['Yes, build it as planned', 'No, put the package aside'] : ['Yes, go ahead', 'No, pass on it']).map((label, i) => {
       const o = el('div', `t-opt${i === this.choice ? ' on' : ''}`, `${i === this.choice ? '❯' : ' '} ${i + 1}. ${label}`);
       o.onclick = () => this.decide(i === 0);
       return o;
     });
-    const hint = el('div', 'dim', 'Or type what they should do instead');
-    this.ask.replaceChildren(head, title, body, el('div', undefined, 'Should they do it?'), ...options, hint);
-    this.input.placeholder = 'Press 1 or 2 (or ↑↓ and Enter), or type what to do instead';
+    const hint = el('div', 'dim', plan ? 'Or type what to change in the plan' : 'Or type what they should do instead');
+    this.ask.replaceChildren(head, title, body, el('div', undefined, plan ? 'Build it?' : 'Should they do it?'), ...options, hint);
+    this.input.placeholder = plan ? 'Press 1 or 2 (or ↑↓ and Enter), or type what to change' : 'Press 1 or 2 (or ↑↓ and Enter), or type what to do instead';
     if (this.screen.scrollHeight - this.screen.scrollTop - this.screen.clientHeight < 200) this.screen.scrollTop = this.screen.scrollHeight;
   }
 
@@ -743,7 +756,7 @@ class Term {
 
   private submit() {
     const raw = this.input.value.trim();
-    if (!raw && !this.pics.count) return;
+    if (!raw && !this.pics.count && !this.pics.hasPackage()) return;
     if (raw) this.history.push(raw);
     this.hist = -1;
     this.input.value = '';
@@ -764,6 +777,8 @@ class Term {
       // @name /model ...: a command for that one person
       if (target && text.startsWith('/')) return this.command(text, [target]);
     }
+    // files, a folder or an artifact link: a package to hand over (a team's goes to its manager)
+    if (this.pics.hasPackage(text)) return void this.handOver(target, text);
     // "Dana you're the manager, Bob is a worker": the office sorts the teams out, nobody is messaged
     if (!this.pics.count && this.roles(text, this.teamId ? target : ids[0])) return;
     // "I only want Linda to respond", "I'm talking to Bob and Sam": they answer, the rest just hear it
@@ -846,6 +861,7 @@ class Term {
       case '?':
         [
           'Enter sends · Shift+Enter new line · Esc interrupts · ↑ previous message · Ctrl+V or drop to add a picture',
+          'Hand-offs: drop files or a folder here (or paste a claude.ai artifact link) and press Enter. It goes to the mail room; they read it and bring you a plan before building anything. A HANDOFF.md at its root is the brief: goal, decisions already made, files that matter, files to ignore, done when ("Make a hand-off" on the package writes one; so does Settings → Hand-offs)',
           ...(this.teamId ? ['A message goes to the whole team and the manager decides. @Name message talks to one person; @Name /command runs a command for them only. Say who it’s for (“only Linda answer”, “I’m talking to Bob and Sam”, “Linda, …”) and only they reply; the rest hear it quietly.'] : []),
           `/model [name]    show or switch the model${this.teamId ? ' (each person listed)' : ''}`,
           '/status          what they are doing, where, on which model',

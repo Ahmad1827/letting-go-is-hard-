@@ -6,6 +6,7 @@ import { paceOf, PACES, type Effort } from '../agents/pace';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
+import { briefForm, handoffBridge } from './paste';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -257,6 +258,35 @@ function initSettings() {
     };
     renderPace();
 
+    // hand-offs: the HANDOFF.md convention, and a way to write one into a folder
+    const handoffBox = el('div', 'handoff-help');
+    const makeBtn = el('button', undefined, 'Make a hand-off...');
+    makeBtn.type = 'button';
+    const made = el('p', 'hint');
+    makeBtn.onclick = async () => {
+      const b = handoffBridge();
+      if (!b) return void (made.textContent = 'Hand-offs only work in the desktop app.');
+      const picked = await b.pickFolder();
+      if (!picked) return;
+      if (picked.has) return void (made.textContent = `${picked.folder} already has a HANDOFF.md.`);
+      made.textContent = `Brief for ${picked.folder}:`;
+      const form = briefForm(async (brief) => {
+        const res = await b.writeBrief(picked.folder, brief);
+        form.remove();
+        made.textContent = res.ok ? `Wrote ${res.file}. Drop the folder on someone to hand it over.` : `Couldn't write it: ${res.error}`;
+      }, () => {
+        form.remove();
+        made.textContent = '';
+      }, 'Write HANDOFF.md');
+      made.after(form);
+    };
+    handoffBox.append(
+      el('p', 'hint', 'Hand an agent a package of work instead of explaining it in chat: drop files or a folder (or paste a claude.ai artifact link) on their message box, their desk, the pitch box or a new team\'s task. It goes to the mail room; they collect it, read it, and bring you a plan (what it is, what changes, what they won\'t touch, what only you can decide). Nothing is built until you approve, and nothing is committed until you say so.'),
+      el('p', 'hint', 'A HANDOFF.md at the package\'s root is the brief: the goal, the decisions already made (not to be redesigned), the files that matter, the files to ignore, and what "done" looks like. Without one they read PROMPT.md or the README. Secret files (.env, keys, .ssh) are never copied or read, big binaries are linked where they are, and the copy lives in the app\'s data, not in your project.'),
+      makeBtn,
+      made,
+    );
+
     renderEngines();
     renderDefaults();
     const save = el('button', undefined, 'Save');
@@ -297,6 +327,8 @@ function initSettings() {
       paceBox,
       el('p', 'hint', 'Agents with "Come up with ideas" ticked only go looking for an idea once you have left them with nothing to do this long, counted from when they last had something to do. The pitch shows up in their terminal: 1 to approve, 2 to pass, or type what to do instead.'),
       el('p', 'hint', 'To keep pitches cheap, looking for an idea uses this model (when their engine has it), with no MCP servers, subagents or web searches, and a ready-made summary of your projects. Approved work always runs on their own model with everything.'),
+      el('h4', undefined, 'Hand-offs'),
+      handoffBox,
       el('h4', undefined, 'Closing with work in progress'),
       radios('onclose', draft.onClose, [['ask', 'Ask me'], ['finish', 'Let them finish in the background'], ['stop', 'Stop them and close']], (v) => (draft.onClose = v)),
       buttons,

@@ -52,6 +52,7 @@ export const LABEL: Record<AgentActivity, string> = {
   queued: 'Waiting to pitch',
   pitching: 'Pitching an idea',
   standby: 'Waiting for a task',
+  collecting: 'Collecting a package',
 };
 
 /** What they're doing, in a word: "Idle" rather than "On break" when they've simply nothing to do, "On hold" when they're held. */
@@ -69,6 +70,7 @@ export const DOT: Record<AgentActivity, string> = {
   queued: '#b0703a',
   pitching: '#f0b020',
   standby: '#7a7aa0',
+  collecting: '#a8743e',
 };
 
 
@@ -119,13 +121,19 @@ function initOffice() {
     const form = el('form', 'instead');
     const text = el('textarea');
     text.rows = 2;
-    text.placeholder = 'Not this? Tell them what to do instead... (you can paste pictures)';
+    text.placeholder = pitch?.idea.handoff ? 'Change the plan? Say what to do differently... (or drop another package)' : 'Not this? Tell them what to do instead... (paste pictures, or drop files to hand over)';
     const pics = acceptPictures(text);
     const send = el('button', undefined, 'Send');
     send.type = 'submit';
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
       const t = text.value.trim();
+      const id = pitch?.id;
+      if (id && pics.hasPackage(t)) {
+        const handoff = await pics.takeHandoff(t);
+        if (handoff) bus.emit('handoff', { id, text: t, pictures: pics.take(), handoff });
+        return;
+      }
       if (t || pics.count) decide({ kind: 'instead', text: t || 'Do what the picture shows.', pictures: pics.take() });
     };
     const row = el('div', 'instead-row');
@@ -146,7 +154,7 @@ function initOffice() {
     img.alt = p.name;
     const info = el('div');
     info.append(
-      el('b', undefined, p.idea.team ? `${p.name} has an idea for ${p.idea.team}` : `${p.name} has an idea`),
+      el('b', undefined, p.idea.handoff ? `${p.name} has a plan for ${p.idea.handoff.name}` : p.idea.team ? `${p.name} has an idea for ${p.idea.team}` : `${p.name} has an idea`),
       el('div', 'task', p.idea.path ? p.idea.project : `${p.idea.project} (new)`),
     );
     who.append(img, info);
@@ -159,7 +167,19 @@ function initOffice() {
     no.onclick = () => decide({ kind: 'reject' });
     buttons.append(yes, no);
     const card = el('div', 'card');
-    card.append(who, el('h4', undefined, p.idea.title), el('p', undefined, p.idea.summary), steps, el('code', undefined, p.idea.branch), buttons, insteadForm());
+    const extra: HTMLElement[] = [];
+    if (p.idea.untouched?.length) {
+      const list = el('ul', 'steps untouched');
+      list.append(...p.idea.untouched.map((t) => el('li', undefined, t)));
+      extra.push(el('div', 'plan-head', "Won't touch"), list);
+    }
+    if (p.idea.decisions?.length) {
+      const list = el('ul', 'steps decisions');
+      list.append(...p.idea.decisions.map((t) => el('li', undefined, t)));
+      extra.push(el('div', 'plan-head', 'Yours to decide (Approve takes the suggestions; type below to change them)'), list);
+    }
+    if (p.idea.handoff) yes.textContent = 'Approve the plan';
+    card.append(who, el('h4', undefined, p.idea.title), el('p', undefined, p.idea.summary), ...(p.idea.handoff ? [el('div', 'plan-head', 'What will change')] : []), steps, ...extra, el('code', undefined, p.idea.branch), buttons, insteadForm());
     box.replaceChildren(card);
   };
 
@@ -359,7 +379,7 @@ function initTeams() {
     }
     const task = el('textarea');
     task.rows = 3;
-    task.placeholder = 'Optional. Leave empty and, if you give them nothing for a few minutes, the manager pitches an idea for the team. You can paste pictures here.';
+    task.placeholder = 'Optional. Leave empty and, if you give them nothing for a few minutes, the manager pitches an idea for the team. You can paste pictures here, or drop files or a folder to hand over.';
     const pics = acceptPictures(task);
     const error = el('p', 'error');
     const create = el('button', undefined, 'Create team');
@@ -367,7 +387,7 @@ function initTeams() {
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
     cancel.onclick = () => (pop.hidden = true);
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
       const picked = [...roles].filter(([, s]) => s.value);
       const manager = picked.find(([, s]) => s.value === 'manager')?.[0];
@@ -376,8 +396,11 @@ function initTeams() {
         error.textContent = 'Pick a manager (workers can join later).';
         return;
       }
+      const words = task.value.trim();
+      const handoff = pics.hasPackage(words) ? await pics.takeHandoff(words) : null;
+      if (pics.hasPackage(words) && !handoff) return; // the package's chip says what went wrong
       const pictures = pics.take();
-      bus.emit('team:create', { name: name.value.trim() || 'Team', manager, workers, task: task.value.trim() || (pictures.length ? 'Build what the pictures show.' : undefined), pictures });
+      bus.emit('team:create', { name: name.value.trim() || 'Team', manager, workers, task: words || (handoff ? undefined : pictures.length ? 'Build what the pictures show.' : undefined), pictures, handoff });
       pop.hidden = true;
     };
     const buttons = el('div', 'buttons');
@@ -781,14 +804,21 @@ export function initHud() {
     const log = el('pre', 'log');
     const chat = el('form', 'chat');
     const input = el('input');
-    input.placeholder = `Message ${a.name}... (Ctrl+V to paste a picture)`;
+    input.placeholder = `Message ${a.name}... (paste a picture, or drop files to hand over)`;
     const pics = acceptPictures(input);
     const send = el('button', undefined, 'Send');
     send.type = 'submit';
     chat.append(input, send);
-    chat.onsubmit = (e) => {
+    chat.onsubmit = async (e) => {
       e.preventDefault();
       const text = input.value.trim();
+      if (pics.hasPackage(text)) {
+        const handoff = await pics.takeHandoff(text);
+        if (!handoff) return;
+        bus.emit('handoff', { id: a.id, text, pictures: pics.take(), handoff });
+        input.value = '';
+        return;
+      }
       if (!text && !pics.count) return;
       bus.emit('agent:say', { id: a.id, text: text || 'Have a look at this picture.', pictures: pics.take() });
       input.value = '';
