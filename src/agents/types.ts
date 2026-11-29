@@ -126,6 +126,20 @@ export interface Settings {
   pitchModel: string;
   /** On closing with work in progress. */
   onClose: 'ask' | 'finish' | 'stop';
+  /** The pace preset these knobs came from (see pace.ts), or 'custom'. */
+  pace: 'thrifty' | 'balanced' | 'full' | 'custom';
+  /** Claude Code's --effort for approved work ('' = the model's own). */
+  workEffort: '' | 'high' | 'medium' | 'low';
+  /** --effort for answering, replying to colleagues and looking for ideas ('' = the model's own). */
+  quickEffort: '' | 'high' | 'medium' | 'low';
+  /** Past this many tokens a conversation is handed over to a fresh one. */
+  contextCap: number;
+  /** Messages to colleagues someone may send in 10 minutes. */
+  tellLimit: number;
+  /** Model for workers with none picked ('' = Claude Code's default). */
+  workerModel: string;
+  /** Everyone works lean, as if each was asked to keep usage low. */
+  leanAll: boolean;
 }
 
 /** A skill installed in an engine, on offer to the staff. */

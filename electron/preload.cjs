@@ -40,7 +40,9 @@ contextBridge.exposeInMainWorld('office', {
   },
   /** A real shell (bash in WSL on Windows) for the terminal view. */
   shell: {
+    list: () => ipcRenderer.invoke('shell:list'),
     start: (id, cols, rows) => ipcRenderer.invoke('shell:start', id, cols, rows),
+    close: (id) => ipcRenderer.invoke('shell:close', id),
     input: (id, text) => ipcRenderer.send('shell:input', id, text),
     resize: (id, cols, rows) => ipcRenderer.send('shell:resize', id, cols, rows),
     /** Who `claude <name>` can open: everyone's name and every team's. */

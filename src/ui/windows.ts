@@ -2,6 +2,7 @@ import { bus } from '../bus';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './pixels';
 import { DEFAULT_SETTINGS, engineIn, modelLabel } from '../agents/crew';
 import type { EngineConfig, Phase, Settings, Team } from '../agents/types';
+import { paceOf, PACES, type Effort } from '../agents/pace';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
@@ -153,35 +154,108 @@ function initSettings() {
     // the theme isn't part of the saved settings: it changes the moment it's picked
     const themeBox = radios('theme', savedTheme(), THEMES.map((t) => [t, THEME_LABEL[t]] as [TermTheme, string]), (t) => bus.emit('theme', t));
 
-    const pitchAfter = el('input');
-    pitchAfter.type = 'number';
-    pitchAfter.min = '0';
-    pitchAfter.max = '240';
-    pitchAfter.step = '1';
-    pitchAfter.value = String(draft.pitchAfterMin ?? 5);
-    pitchAfter.style.width = '6em';
-    pitchAfter.oninput = () => (draft.pitchAfterMin = Math.min(240, Math.max(0, Math.round(Number(pitchAfter.value) || 0))));
-    const pitchRow = el('label', 'check');
-    pitchRow.append('Pitch only after ', pitchAfter, ' minutes with nothing to do');
+    // pace: a preset sets every knob below; touching one by hand makes it custom
+    const paceBox = el('div', 'pace');
+    const modelOptions = (first: string) => {
+      const sel = el('select');
+      const seen = new Set<string>();
+      const own = el('option', undefined, first);
+      own.value = '';
+      sel.append(own);
+      for (const e of draft.engines)
+        for (const m of e.models)
+          if (m.id && !seen.has(m.id)) {
+            seen.add(m.id);
+            sel.append(Object.assign(el('option', undefined, m.label), { value: m.id }));
+          }
+      return sel;
+    };
+    const EFFORTS: [Effort, string][] = [['', "model's own"], ['high', 'high'], ['medium', 'medium'], ['low', 'low']];
+    const renderPace = () => {
+      const changed = () => {
+        draft.pace = paceOf(draft);
+        presetBox.querySelectorAll<HTMLInputElement>('input').forEach((r) => (r.checked = r.value === draft.pace));
+        custom.hidden = draft.pace !== 'custom';
+      };
+      const presetBox = el('div', 'radios');
+      for (const [name, p] of Object.entries(PACES)) {
+        const l = el('label', 'check');
+        const r = el('input');
+        r.type = 'radio';
+        r.name = 'pace';
+        r.value = name;
+        r.checked = draft.pace === name;
+        r.onchange = () => {
+          Object.assign(draft, p.knobs, { pace: name });
+          renderPace();
+        };
+        const text = el('span');
+        text.append(el('b', undefined, p.label), `: ${p.hint}`);
+        l.append(r, text);
+        presetBox.append(l);
+      }
+      const custom = el('p', 'hint', 'Custom: your own mix of the settings below.');
+      custom.hidden = draft.pace !== 'custom';
 
-    // looking around for an idea runs on a cheap model; the approved work runs on their own
-    const pitchModel = el('select');
-    const seen = new Set<string>();
-    const own = el('option', undefined, 'Their own model');
-    own.value = '';
-    pitchModel.append(own);
-    for (const e of draft.engines)
-      for (const m of e.models)
-        if (m.id && !seen.has(m.id)) {
-          seen.add(m.id);
-          const o = el('option', undefined, m.label);
-          o.value = m.id;
-          pitchModel.append(o);
-        }
-    pitchModel.value = draft.pitchModel ?? '';
-    pitchModel.onchange = () => (draft.pitchModel = pitchModel.value);
-    const pitchModelRow = el('label', 'check');
-    pitchModelRow.append('Look for ideas with ', pitchModel);
+      const select = <K extends keyof Settings>(key: K, options: [string, string][]) => {
+        const sel = el('select');
+        for (const [v, label] of options) sel.append(Object.assign(el('option', undefined, label), { value: v }));
+        sel.value = String(draft[key]);
+        sel.onchange = () => {
+          (draft as unknown as Record<string, unknown>)[key] = typeof draft[key] === 'number' ? Number(sel.value) : sel.value;
+          changed();
+        };
+        return sel;
+      };
+      const number = <K extends keyof Settings>(key: K, min: number, max: number, scale = 1) => {
+        const n = el('input');
+        n.type = 'number';
+        n.min = String(min);
+        n.max = String(max);
+        n.step = '1';
+        n.value = String(Math.round(Number(draft[key]) / scale));
+        n.style.width = '6em';
+        n.oninput = () => {
+          (draft as unknown as Record<string, unknown>)[key] = Math.min(max, Math.max(min, Math.round(Number(n.value) || 0))) * scale;
+          changed();
+        };
+        return n;
+      };
+      const row = (...parts: (string | HTMLElement)[]) => {
+        const l = el('label', 'check');
+        l.append(...parts);
+        return l;
+      };
+      const pickModel = (key: 'workerModel' | 'pitchModel', first: string) => {
+        const sel = modelOptions(first);
+        sel.value = draft[key] ?? '';
+        sel.onchange = () => {
+          draft[key] = sel.value;
+          changed();
+        };
+        return sel;
+      };
+      const lean = el('input');
+      lean.type = 'checkbox';
+      lean.checked = !!draft.leanAll;
+      lean.onchange = () => {
+        draft.leanAll = lean.checked;
+        changed();
+      };
+      paceBox.replaceChildren(
+        presetBox,
+        custom,
+        row('Approved work thinks at ', select('workEffort', EFFORTS), ' effort'),
+        row('Answers, replies and looking for ideas think at ', select('quickEffort', EFFORTS), ' effort'),
+        row(lean, 'Everyone works lean: reads only what they need, no subagents, short messages (and one effort level lower)'),
+        row('Workers with no model picked use ', pickModel('workerModel', 'Claude Code default')),
+        row('Start a fresh conversation past ', number('contextCap', 20, 500, 1000), ' thousand tokens'),
+        row('At most ', number('tellLimit', 1, 50), ' messages to colleagues per person every 10 minutes'),
+        row('Pitch only after ', number('pitchAfterMin', 0, 240), ' minutes with nothing to do'),
+        row('Look for ideas with ', pickModel('pitchModel', 'Their own model')),
+      );
+    };
+    renderPace();
 
     renderEngines();
     renderDefaults();
@@ -218,9 +292,9 @@ function initSettings() {
       el('h4', undefined, 'Theme'),
       themeBox,
       el('p', 'hint', 'Applies straight away to the office, its panels and every terminal. Also: the theme button in the terminal view, or /theme in any terminal.'),
-      el('h4', undefined, 'Pitches'),
-      pitchRow,
-      pitchModelRow,
+      el('h4', undefined, 'Pace & usage'),
+      el('p', 'hint', 'How hard and fast everyone works, against how much of your plan it uses. Changes apply the next time each agent starts working on something.'),
+      paceBox,
       el('p', 'hint', 'Agents with "Come up with ideas" ticked only go looking for an idea once you have left them with nothing to do this long, counted from when they last had something to do. The pitch shows up in their terminal: 1 to approve, 2 to pass, or type what to do instead.'),
       el('p', 'hint', 'To keep pitches cheap, looking for an idea uses this model (when their engine has it), with no MCP servers, subagents or web searches, and a ready-made summary of your projects. Approved work always runs on their own model with everything.'),
       el('h4', undefined, 'Closing with work in progress'),

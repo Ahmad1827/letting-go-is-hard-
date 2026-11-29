@@ -4,34 +4,40 @@ import { byId, el } from './dom';
 import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
 import { NAMES, panels, type PanelName } from './panels';
 import { savedTheme, THEMES, type TermTheme } from './pixels';
-import { focusShell, mountShell } from './shell';
-import { dockTerm, type Term } from './terminal';
+import { closeShell, mountShell, nameOf, newShellId, runningShells, shellFor } from './shell';
 
 /**
- * The terminal view: the office as nothing but terminals. Group terminals sit
- * in the top row (a message there goes to the whole group), everyone's own
- * terminal below. Click one to zoom in and work in it; Esc, the ⊖ button or
- * Ctrl + scroll down zooms back out. The tabs along the top jump straight to
- * any of them. Drag a terminal in the overview to move it; the order is kept.
- * The first one is a real shell (see shell.ts). Right-click a person's tab to
- * fire them, a group's to disband it.
+ * The terminal view: nothing but shells (see shell.ts), as many as you open
+ * with [+] new shell. They keep running when the app closes; ✕ on one (or
+ * right-click its tab) closes it for good.
+ *
+ * The office sits down the side: every team and everyone in it. Drag one onto
+ * a shell (or its tab) and their terminal opens in that shell and stays there;
+ * a click puts them in the shell you're in. Right-click one to fire them, or
+ * disband the team.
+ *
+ * Click a shell to zoom in and work in it; Esc, the ⊖ button or Ctrl + scroll
+ * down zooms back out. The tabs along the top jump straight to any of them.
+ * Drag a shell in the overview to move it; the order is kept.
  */
 
-const SHELL = 's:main';
-
 const KEY = 'lgih.view';
-/** The order the terminals were dragged into. */
+/** The order the shells were dragged into. */
 const ORDER_KEY = 'lgih.deck.order';
-/** How far the mouse has to move before a press on a terminal becomes a drag rather than a click. */
+/** How far the mouse has to move before a press on a shell becomes a drag rather than a click. */
 const DRAG_PX = 6;
+/** What a dragged team or person carries: a:<agent> or t:<team>. */
+const WHO = 'application/x-lgih-who';
 
-interface Tile { key: string; box: HTMLElement; term: Term | null }
+interface Tile { key: string; box: HTMLElement; title: HTMLElement }
 
 let agents: AgentView[] = [];
 let teams: Team[] = [];
 let approvals: ApprovalView[] = [];
 let on = false;
-/** The terminal zoomed in on, if any. */
+/** The shells, in tab order; null until the running ones have been asked for. */
+let shellIds: string[] | null = null;
+/** The shell zoomed in on, if any. */
 let zoomed: string | null = null;
 const tiles = new Map<string, Tile>();
 /** Panels that were open in the office, put away while only terminals show. */
@@ -63,16 +69,105 @@ function inOrder<T>(list: T[], keyOf: (x: T) => string) {
   return list.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map(({ x }) => x);
 }
 
-/** Who and what should have a terminal: groups first, unless they were dragged elsewhere. */
-function wanted(): { key: string; agentId: string | null; teamId: string | null }[] {
-  return inOrder(
-    [
-      { key: SHELL, agentId: null, teamId: null },
-      ...teams.map((t) => ({ key: `t:${t.id}`, agentId: null, teamId: t.id })),
-      ...agents.map((a) => ({ key: `a:${a.id}`, agentId: a.id, teamId: null })),
-    ],
-    (w) => w.key,
-  );
+/** The shells, in the order they were dragged into. */
+function wanted() {
+  return inOrder(shellIds ?? [], (id) => id);
+}
+
+/** Ask once which shells are still running from before; with none, open one. */
+async function loadShells() {
+  if (shellIds) return;
+  const running = await runningShells();
+  if (shellIds) return;
+  shellIds = running?.length ? running : [newShellId()];
+  sync();
+}
+
+function newShell() {
+  const id = newShellId();
+  shellIds = [...(shellIds ?? []), id];
+  sync();
+  zoom(id);
+  return id;
+}
+
+function removeShell(id: string) {
+  closeShell(id);
+  shellIds = (shellIds ?? []).filter((s) => s !== id);
+  if (zoomed === id) zoomed = null;
+  sync();
+}
+
+/** Put a team or person (a:<agent>, t:<team>) into shell `id`, and go there. */
+function putIn(id: string, who: string) {
+  if (!nameOf(who)) return;
+  mountIfNeeded(id);
+  shellFor(id).show(who);
+  zoom(id);
+}
+
+/** Where a click (or "open their terminal" from the office) puts someone: the shell already showing them, the one you're in, a free one, or a new one. */
+function place(who: string) {
+  const ids = wanted();
+  const target = ids.find((id) => shellFor(id).viewing === who) ?? zoomed ?? ids.find((id) => !shellFor(id).viewing) ?? newShell();
+  putIn(target, who);
+}
+
+function mountIfNeeded(id: string) {
+  if (!tiles.has(id)) sync();
+}
+
+/** A shell (or its tab) takes a dragged team or person. */
+function dropTarget(node: HTMLElement, id: string) {
+  node.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes(WHO)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    node.classList.add('drop-into');
+  });
+  node.addEventListener('dragleave', (e) => {
+    if (!node.contains(e.relatedTarget as Node)) node.classList.remove('drop-into');
+  });
+  node.addEventListener('drop', (e) => {
+    const who = e.dataTransfer?.getData(WHO);
+    node.classList.remove('drop-into');
+    if (!who) return;
+    e.preventDefault();
+    e.stopPropagation();
+    putIn(id, who);
+  });
+}
+
+/** ✕ on a shell: asks once, on the button itself. */
+function closeButton(id: string) {
+  const b = el('button', 'shell-close', '✕');
+  b.title = 'Close this shell for good (whatever runs in it stops)';
+  let sure = 0;
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (Date.now() - sure > 3000) {
+      sure = Date.now();
+      b.textContent = 'close? ✕';
+      b.classList.add('sure');
+      window.setTimeout(() => {
+        if (!b.isConnected) return;
+        b.textContent = '✕';
+        b.classList.remove('sure');
+      }, 3000);
+      return;
+    }
+    removeShell(id);
+  };
+  // pressing it isn't the start of a drag
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  return b;
+}
+
+/** What a shell's tab and bar call it: its number, and who it's showing. */
+function shellLabel(id: string) {
+  const n = wanted().indexOf(id) + 1;
+  const who = shellIds?.includes(id) ? shellFor(id).viewing : null;
+  return { n, text: `$ shell ${n}`, who: who ? nameOf(who) ?? null : null };
 }
 
 /** When a drag last ended: the click that follows it isn't a zoom. */
@@ -142,56 +237,55 @@ function draggable(box: HTMLElement) {
 
 function sync() {
   if (!on) return;
+  if (!shellIds) return void loadShells();
   const want = wanted();
-  const keys = new Set(want.map((w) => w.key));
+  const keys = new Set(want);
   for (const [key, t] of tiles) {
-    // gone, or their terminal closed itself (let go, disbanded)
-    if (!keys.has(key) || (t.term && !t.term.alive)) {
-      t.term?.close();
-      t.box.remove();
-      tiles.delete(key);
-    }
+    if (keys.has(key)) continue;
+    t.box.remove();
+    tiles.delete(key);
   }
-  for (const w of want) {
-    if (tiles.has(w.key)) continue;
-    const box = el('div', 'tile');
-    box.dataset.key = w.key;
-    box.style.setProperty('view-transition-name', `tile-${w.key.replace(/[^\w-]/g, '-')}`);
+  for (const id of want) {
+    if (tiles.has(id)) continue;
+    const box = el('div', 'tile shell-tile');
+    box.dataset.key = id;
+    box.style.setProperty('view-transition-name', `tile-${id.replace(/[^\w-]/g, '-')}`);
     // in the overview a click anywhere on it zooms in; a drag moves it
-    box.addEventListener('click', () => Date.now() - droppedAt > 250 && zoomed !== w.key && zoom(w.key), true);
+    box.addEventListener('click', () => Date.now() - droppedAt > 250 && zoomed !== id && zoom(id), true);
     draggable(box);
+    dropTarget(box, id);
+    const bar = el('header', 'term-bar');
+    const title = el('span', 'term-tab');
+    bar.append(title, el('span', 'shell-tip', 'drag a team here · claude runs Claude Code · Ctrl+C ends it'), closeButton(id));
+    box.append(bar);
     grid().append(box);
-    if (w.key === SHELL) {
-      const bar = el('header', 'term-bar');
-      bar.append(el('span', 'term-tab', '$ shell'), el('span', 'shell-tip', 'claude <name> opens their terminal · claude runs Claude Code here · Ctrl+C ends it'));
-      box.classList.add('shell-tile');
-      box.append(bar);
-      mountShell(box);
-      tiles.set(w.key, { key: w.key, box, term: null });
-      continue;
-    }
-    tiles.set(w.key, { key: w.key, box, term: dockTerm(box, w.agentId, w.teamId) });
+    mountShell(box, id);
+    tiles.set(id, { key: id, box, title });
   }
   // keep them in the same order as the tabs
-  const boxes = want.map((w) => tiles.get(w.key)!.box);
+  const boxes = want.map((id) => tiles.get(id)!.box);
   const shown = [...grid().querySelectorAll(':scope > .tile')];
   if (boxes.some((b, i) => shown[i] !== b)) grid().append(...boxes);
   if (zoomed && !tiles.has(zoomed)) zoomed = null;
-  byId('deck-empty').hidden = tiles.size > 1;
+  byId('deck-empty').hidden = tiles.size > 0;
   layout();
   renderTabs();
+  renderSide();
 }
 
 function layout() {
   grid().classList.toggle('zoomed', !!zoomed);
   for (const t of tiles.values()) {
     t.box.classList.toggle('big', t.key === zoomed);
-    t.box.classList.toggle('need', needs(t.key));
+    const who = shellFor(t.key).viewing;
+    t.box.classList.toggle('need', !!who && needs(who));
+    const { text, who: name } = shellLabel(t.key);
+    t.title.textContent = name ? `${text} · ${name}` : text;
   }
   byId('deck-out').hidden = !zoomed;
 }
 
-/** Waiting on the owner: someone in it has a hand up. */
+/** Waiting on the owner: someone (a:<agent>) or someone in the team (t:<team>) has a hand up. */
 function needs(key: string) {
   const ids = key.startsWith('a:') ? [key.slice(2)] : (() => {
     const t = teams.find((x) => x.id === key.slice(2));
@@ -207,14 +301,14 @@ function zoom(key: string | null) {
     layout();
     renderTabs();
   });
-  if (key) window.setTimeout(() => (key === SHELL ? focusShell() : tiles.get(key)?.term?.focus()), 30);
+  if (key) window.setTimeout(() => shellFor(key).focus(), 30);
 }
 
 /** Tabs in order, so Alt + a number jumps to one, tmux style. */
 let order: (string | null)[] = [null];
 
 function tab(key: string | null, label: string, dot?: string, title?: string) {
-  const b = el('button', `deck-tab${zoomed === key ? ' on' : ''}${key?.startsWith('t:') ? ' team' : ''}`);
+  const b = el('button', `deck-tab${zoomed === key ? ' on' : ''}`);
   b.setAttribute('role', 'tab');
   b.setAttribute('aria-selected', String(zoomed === key));
   const n = order.length;
@@ -227,43 +321,28 @@ function tab(key: string | null, label: string, dot?: string, title?: string) {
   }
   b.append(el('span', undefined, label));
   if (zoomed === key) b.append(el('span', 'mark', '*'));
-  if (key && key !== SHELL && needs(key)) b.append(el('b', 'flag', '!'));
+  const who = key ? shellFor(key).viewing : null;
+  if (who && needs(who)) b.append(el('b', 'flag', '!'));
   if (n < 10) title = `${title ?? label} (Alt+${n})`;
   if (title) b.title = title;
   b.onclick = () => zoom(key);
-  if (key?.startsWith('a:') || key?.startsWith('t:')) b.oncontextmenu = (e) => {
-    e.preventDefault();
-    tabMenu(key, label, e.clientX, e.clientY);
-  };
+  if (key) {
+    dropTarget(b, key);
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      shellMenu(key, e.clientX, e.clientY);
+    };
+  }
   return b;
 }
 
-/** Right-click on a tab: fire the person, or disband the group. Asks once, in the menu itself. */
-function tabMenu(key: string, name: string, x: number, y: number) {
+/** A small menu at the mouse; closes on a click elsewhere or Esc. */
+function popMenu(items: HTMLElement[], x: number, y: number) {
   document.getElementById('deck-menu')?.remove();
   const menu = el('div', 'deck-menu');
   menu.id = 'deck-menu';
   menu.setAttribute('role', 'menu');
-  const person = key.startsWith('a:');
-  const id = key.slice(2);
-  const open = el('button', undefined, 'Open terminal');
-  open.onclick = () => {
-    menu.remove();
-    zoom(key);
-  };
-  const act = el('button', 'danger', person ? `Fire ${name}` : `Disband ${name}`);
-  act.title = person ? `${name} stops, packs up and leaves. Their branches stay.` : 'Everyone goes back to working on their own.';
-  let sure = false;
-  act.onclick = () => {
-    if (!sure) {
-      sure = true;
-      act.textContent = person ? `Sure? Fire ${name}` : `Sure? Disband ${name}`;
-      return;
-    }
-    menu.remove();
-    bus.emit(person ? 'agent:fire' : 'team:disband', id);
-  };
-  menu.append(open, act);
+  menu.append(...items);
   document.body.append(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(x, innerWidth - r.width - 4)}px`;
@@ -276,23 +355,119 @@ function tabMenu(key: string, name: string, x: number, y: number) {
   };
   window.addEventListener('pointerdown', away, true);
   window.addEventListener('keydown', away, true);
+  return menu;
+}
+
+/** A menu item that asks once ("Sure?") before it acts. */
+function sureButton(label: string, title: string, act: () => void) {
+  const b = el('button', 'danger', label);
+  b.title = title;
+  let sure = false;
+  b.onclick = () => {
+    if (!sure) {
+      sure = true;
+      b.textContent = `Sure? ${label}`;
+      return;
+    }
+    document.getElementById('deck-menu')?.remove();
+    act();
+  };
+  return b;
+}
+
+function menuButton(label: string, act: () => void) {
+  const b = el('button', undefined, label);
+  b.onclick = () => {
+    document.getElementById('deck-menu')?.remove();
+    act();
+  };
+  return b;
+}
+
+/** Right-click on a shell's tab. */
+function shellMenu(id: string, x: number, y: number) {
+  const s = shellFor(id);
+  const items = [menuButton('Open', () => zoom(id))];
+  if (s.viewing) items.push(menuButton('Back to the shell', () => s.detach()));
+  items.push(sureButton('Close shell', 'Ends it for good: whatever runs in it stops', () => removeShell(id)));
+  popMenu(items, x, y);
+}
+
+/** Right-click on a team or person in the side list. */
+function whoMenu(who: string, x: number, y: number) {
+  const name = nameOf(who) ?? '';
+  const person = who.startsWith('a:');
+  const id = who.slice(2);
+  popMenu([
+    menuButton('Open in a shell', () => place(who)),
+    menuButton('Open in a new shell', () => putIn(newShell(), who)),
+    sureButton(person ? `Fire ${name}` : `Disband ${name}`, person ? `${name} stops, packs up and leaves. Their branches stay.` : 'Everyone goes back to working on their own.', () => bus.emit(person ? 'agent:fire' : 'team:disband', id)),
+  ], x, y);
+}
+
+/** One team or person in the side list: drag onto a shell, click to open, right-click for more. */
+function whoItem(who: string, label: string, dot: string | undefined, detail: string) {
+  const b = el('button', `side-who${who.startsWith('t:') ? ' team' : ''}`);
+  b.draggable = true;
+  if (dot) {
+    const d = el('span', 'dot');
+    d.style.background = dot;
+    b.append(d);
+  }
+  b.append(el('span', 'side-name', label));
+  if (needs(who)) b.append(el('b', 'flag', '!'));
+  const at = wanted().find((id) => shellFor(id).viewing === who);
+  if (at) b.append(el('span', 'side-at', `in ${wanted().indexOf(at) + 1}`));
+  b.title = `${detail}\nDrag onto a shell to open their terminal there · click: open · right-click: more`;
+  b.addEventListener('dragstart', (e) => {
+    e.dataTransfer?.setData(WHO, who);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+    document.body.classList.add('dragging-who');
+  });
+  b.addEventListener('dragend', () => {
+    document.body.classList.remove('dragging-who');
+    document.querySelectorAll('.drop-into').forEach((n) => n.classList.remove('drop-into'));
+  });
+  b.onclick = () => place(who);
+  b.oncontextmenu = (e) => {
+    e.preventDefault();
+    whoMenu(who, e.clientX, e.clientY);
+  };
+  return b;
+}
+
+let sideKey = '';
+/** The side list: every team, then everyone. */
+function renderSide() {
+  if (!on) return;
+  const views = new Map(agents.map((a) => [a.id, a]));
+  const key = JSON.stringify([teams.map((t) => [t.id, t.name, t.manager, t.workers]), agents.map((a) => [a.id, a.name, a.activity, a.status.phase, !!a.status.pitch]), approvals.map((p) => p.id), wanted().map((id) => shellFor(id).viewing)]);
+  if (key === sideKey) return;
+  sideKey = key;
+  const parts: HTMLElement[] = [el('h5', undefined, 'Teams')];
+  if (!teams.length) parts.push(el('p', 'side-none', 'none yet'));
+  for (const t of teams) {
+    const m = views.get(t.manager);
+    parts.push(whoItem(`t:${t.id}`, t.name, m ? DOT[m.activity] : undefined, `${t.name}: ${1 + t.workers.length} people`));
+  }
+  parts.push(el('h5', undefined, 'People'));
+  if (!agents.length) parts.push(el('p', 'side-none', 'nobody hired yet'));
+  for (const a of agents) parts.push(whoItem(`a:${a.id}`, a.name, DOT[a.activity], `${a.name}: ${labelOf(a)}`));
+  parts.push(el('p', 'side-tip', 'Drag onto a shell to open their terminal in it.'));
+  byId('deck-side').replaceChildren(...parts);
 }
 
 let tabsKey = '';
 function renderTabs() {
-  const views = new Map(agents.map((a) => [a.id, a]));
-  const key = JSON.stringify([zoomed, teams.map((t) => [t.id, t.name]), agents.map((a) => [a.id, a.name, a.activity, a.status.phase, !!a.status.pitch]), approvals.map((p) => p.id)]);
+  const key = JSON.stringify([zoomed, wanted().map((id) => [id, shellFor(id).viewing]), teams.map((t) => [t.id, t.name]), agents.map((a) => [a.id, a.name, !!a.status.pitch]), approvals.map((p) => p.id)]);
   if (key === tabsKey) return;
   tabsKey = key;
   order = [];
-  const parts: HTMLElement[] = [tab(null, 'all', undefined, 'Every terminal at once'), tab(SHELL, '$ shell', undefined, 'Your shell (WSL). claude <name> opens their terminal, claude runs Claude Code')];
-  if (teams.length) parts.push(el('span', 'deck-sep'));
-  for (const t of inOrder(teams, (x) => `t:${x.id}`)) {
-    const m = views.get(t.manager);
-    parts.push(tab(`t:${t.id}`, t.name, m ? DOT[m.activity] : undefined, `${t.name}: message everyone in the group`));
+  const parts: HTMLElement[] = [tab(null, 'all', undefined, 'Every shell at once')];
+  for (const id of wanted()) {
+    const { text, who } = shellLabel(id);
+    parts.push(tab(id, who ? `${text} · ${who}` : text, undefined, who ? `Showing ${who}'s terminal` : 'Your shell (WSL)'));
   }
-  if (agents.length) parts.push(el('span', 'deck-sep'));
-  for (const a of inOrder(agents, (x) => `a:${x.id}`)) parts.push(tab(`a:${a.id}`, a.name, DOT[a.activity], `${a.name}: ${labelOf(a)}`));
   const tabs = byId('deck-tabs');
   tabs.replaceChildren(...parts);
   tabs.querySelector('.deck-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -305,7 +480,8 @@ function renderStatus() {
   const count = (f: (a: AgentView) => boolean) => agents.filter(f).length;
   const busy = count((a) => a.status.phase === 'work' || a.status.phase === 'research');
   const pitches = count((a) => !!a.status.pitch);
-  const left = [`${agents.length} agent${agents.length === 1 ? '' : 's'}`, `${teams.length} group${teams.length === 1 ? '' : 's'}`, `${busy} busy`];
+  const n = shellIds?.length ?? 0;
+  const left = [`${n} shell${n === 1 ? '' : 's'}`, `${agents.length} agent${agents.length === 1 ? '' : 's'}`, `${teams.length} group${teams.length === 1 ? '' : 's'}`, `${busy} busy`];
   if (pitches) left.push(`${pitches} pitch${pitches === 1 ? '' : 'es'} waiting`);
   if (approvals.length) left.push(`${approvals.length} need${approvals.length === 1 ? 's' : ''} you`);
   byId('deck-status-left').replaceChildren(el('b', undefined, '✻ office  '), left.join(' · '));
@@ -332,12 +508,10 @@ function setOn(next: boolean) {
   stowed.forEach((n) => panels.open(n));
   stowed = [];
   zoomed = null;
-  for (const t of tiles.values()) {
-    t.term?.close();
-    t.box.remove();
-  }
+  for (const t of tiles.values()) t.box.remove();
   tiles.clear();
   tabsKey = '';
+  sideKey = '';
 }
 
 /**
@@ -401,6 +575,7 @@ export function initDeck() {
   byId('view-toggle').onclick = () => setOn(!on);
   byId('deck-out').onclick = () => zoom(null);
   byId('deck-group').onclick = () => bus.emit('team:new');
+  byId('deck-new').onclick = () => on && shellIds && newShell();
   // the theme button names the theme it's on, and moves to the next
   const ICON: Record<TermTheme, string> = { normal: '◐ normal', purple: '▰ purple', night: '☾ night', light: '☀ light', retro: '▣ retro' };
   const themeBtn = byId('deck-theme');
@@ -423,10 +598,18 @@ export function initDeck() {
     if (!on) return;
     layout();
     renderTabs();
+    renderSide();
   });
-  // "open their terminal" from anywhere zooms to it here
-  bus.on('term:open', (id: string) => on && tiles.has(`a:${id}`) && zoom(`a:${id}`));
-  bus.on('term:team', (id: string) => on && tiles.has(`t:${id}`) && zoom(`t:${id}`));
+  // a shell started or stopped showing someone
+  bus.on('shells:changed', () => {
+    if (!on) return;
+    layout();
+    renderTabs();
+    renderSide();
+  });
+  // "open their terminal" from anywhere opens it in a shell here
+  bus.on('term:open', (id: string) => on && shellIds && agents.some((a) => a.id === id) && place(`a:${id}`));
+  bus.on('term:team', (id: string) => on && shellIds && teams.some((t) => t.id === id) && place(`t:${id}`));
 
   // Ctrl + scroll: down zooms out, up zooms into the terminal under the mouse
   deck().addEventListener(

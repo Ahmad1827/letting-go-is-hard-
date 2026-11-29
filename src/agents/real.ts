@@ -106,7 +106,7 @@ interface Staff {
   launchCwd: string;
   /** Back from a restart: the next launch in the session's folder continues that conversation. */
   resumeNext: boolean;
-  /** How big that conversation is, in tokens: past CONTEXT_CAP it isn't picked up again. */
+  /** How big that conversation is, in tokens: past the context cap (Settings → Pace) it isn't picked up again. */
   context: number;
   /** What to start a fresh conversation from when the old one is too big to pick up (their last summary). */
   handoff: string | null;
@@ -215,27 +215,16 @@ const COLLEAGUE = (message: string, from: string) => `${message}
 
 (You're free right now. Answer ${from} briefly with a tell block, checking the files or git rather than guessing; looking anywhere on the PC is fine. Don't start any work: if they want something built, point them to whoever is on it, or end with a pitch block so ${OWNER} can approve it.)`;
 
-/** How hard to think when only answering or looking for an idea: real work keeps the model's own effort. */
-const QUICK = 'medium';
-
-/** Asked to keep usage low: real work drops to medium effort and quick answers to low, and they're told how. */
-const FRUGAL_EFFORT: Record<string, string> = { medium: 'low' };
+/** Asked to keep usage low: everything drops one effort level (real work at the model's own goes to medium), and they're told how. */
+const FRUGAL_EFFORT: Record<string, string> = { high: 'medium', medium: 'low' };
 const FRUGAL = `${OWNER} wants you to keep usage low. Read only the files you need (search first instead of reading whole folders, and don't re-read what you've seen), run builds and tests only when they tell you something you need, don't start subagents, keep your messages short, and take the simplest approach that does the job.`;
 
 /** How everyone writes to the owner, told to all of them: they read a lot of terminals at once. */
 const TERSE = `How to write to ${OWNER}: they read many terminals at once, so be brief. Lead with the answer or the result in one line, then at most 3-5 short bullets if needed. No preamble, no recap of what you said before, no commit hashes, file lists or test counts unless asked; say only what ${OWNER} needs to know or check. Summaries when you finish follow the same rule.`;
 
-/** Someone sending more tell blocks than this in TELL_WINDOW_MS is talking in circles: the rest are held back. */
-const TELL_LIMIT = 6;
 
-/**
- * Every step re-reads the whole conversation, so a long one costs more on
- * every step. Past this many tokens a conversation isn't picked up again, and
- * someone mid-job writes a handover note and carries on in a fresh one.
- */
-const CONTEXT_CAP = 100_000;
 /** A conversation saved before sizes were kept: it could be any size, so it isn't picked up again. */
-const UNKNOWN = CONTEXT_CAP + 1;
+const UNKNOWN = Number.MAX_SAFE_INTEGER;
 const HANDOVER = /```handover\s*([\s\S]*?)```/;
 const HANDOVER_ASK = `(Office note: this conversation has got long, and every step re-reads all of it, which uses up ${OWNER}'s plan fast. You'll carry on in a fresh conversation. Write a handover note for yourself in a block like this, and nothing else:
 \`\`\`handover
@@ -244,8 +233,6 @@ const HANDOVER_ASK = `(Office note: this conversation has got long, and every st
 Keep it under 400 words. Don't do anything else this turn.)`;
 const FRESH = (note: string | null) => `(This is a fresh conversation: the earlier one got too long to keep.${note ? ` Your notes from it:\n\n${note}\n\n` : ' '}Check git log, git status and the files for anything else rather than guessing.)`;
 
-/** Workers with no model picked get this one when their engine has it: building a planned piece doesn't need the biggest model. */
-const WORKER_MODEL = 'claude-sonnet-5-5';
 const TELL_WINDOW_MS = 10 * 60_000;
 
 /** Claude Code's own tools that only look. They're fine anywhere on the PC, apart from where secrets are kept. */
@@ -662,7 +649,7 @@ export class RealCrew implements Crew {
       this.note(agentId, `Trying "${idea.title}" again`);
       return void this.startWork(agentId, idea);
     }
-    if (s.phase === 'break' && s.alive && s.context > CONTEXT_CAP) {
+    if (s.phase === 'break' && s.alive && s.context > this.contextCap) {
       // still chatting about the finished work, but that conversation is too long to keep going
       this.stopProc(agentId);
       s.alive = false;
@@ -713,7 +700,7 @@ export class RealCrew implements Crew {
       cwd: s.desk?.cwd ?? s.session?.cwd ?? '', anywhere: true, model: s.model || this.defaultModel(s),
       system, prompt: content(prompt, pictures), mode: this.workMode(s.desk?.mode ?? s.workMode),
       // a colleague's question between tasks only needs an answer
-      ...(fromColleague && !onTask ? { effort: QUICK } : {}),
+      ...(fromColleague && !onTask ? { effort: this.quickEffort } : {}),
     });
   }
 
@@ -1053,9 +1040,10 @@ export class RealCrew implements Crew {
         }
         const now = Date.now();
         const recent = (this.told.get(agentId) ?? []).filter((t) => now - t < TELL_WINDOW_MS);
-        if (recent.length >= TELL_LIMIT) {
+        const limit = Math.max(1, Number(this.settings.tellLimit) || 6);
+        if (recent.length >= limit) {
           this.note(agentId, `(too many messages to colleagues; held one back)`);
-          this.send(agentId, `You've sent ${TELL_LIMIT} messages in the last few minutes, so that one wasn't delivered. Wrap the conversation up and get on with your work.`);
+          this.send(agentId, `You've sent ${limit} messages in the last few minutes, so that one wasn't delivered. Wrap the conversation up and get on with your work.`);
           continue;
         }
         recent.push(now);
@@ -1226,7 +1214,7 @@ export class RealCrew implements Crew {
     const looking = !s.orders && (prompt === undefined || prompt === LOOK_AROUND || prompt === RESUME_RESEARCH);
     const text = (prompt ?? LOOK_AROUND) + avoid + (looking && prompt !== RESUME_RESEARCH ? this.projectsBrief() : '');
     // researching only ever ends in an answer or a pitch block, never in the work itself
-    this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: QUICK });
+    this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
     this.note(agentId, s.orders ? 'Working out what that means' : 'Looking through the projects for something to improve');
     this.emitNow(agentId, 'thinking');
   }
@@ -1241,9 +1229,25 @@ export class RealCrew implements Crew {
     return `\n\nThe projects, already summed up for you:\n${rows.join('\n')}`;
   }
 
-  /** No model picked: workers get the lighter one when their engine has it, everyone else Claude Code's own. */
+  /** No model picked: workers get the lighter one from Settings (building a planned piece doesn't need the biggest model) when their engine has it, everyone else Claude Code's own. */
   private defaultModel(s: Staff) {
-    return s.role === 'worker' && engineIn(this.settings, s.engine).models.some((x) => x.id === WORKER_MODEL) ? WORKER_MODEL : undefined;
+    const m = this.settings.workerModel;
+    return s.role === 'worker' && m && engineIn(this.settings, s.engine).models.some((x) => x.id === m) ? m : undefined;
+  }
+
+  /**
+   * Every step re-reads the whole conversation, so a long one costs more on
+   * every step. Past this many tokens (Settings → Pace) a conversation isn't
+   * picked up again, and someone mid-job writes a handover note and carries on
+   * in a fresh one.
+   */
+  private get contextCap() {
+    return Math.max(20_000, Number(this.settings.contextCap) || 100_000);
+  }
+
+  /** Effort for only answering or looking for an idea; undefined keeps the model's own. */
+  private get quickEffort() {
+    return this.settings.quickEffort || undefined;
   }
 
   /** The model for looking around for ideas: the cheap one from Settings when their engine has it. */
@@ -1440,7 +1444,7 @@ export class RealCrew implements Crew {
     let resume = s.resumeNext && s.session?.cwd === cwd ? s.session.id : undefined;
     s.resumeNext = false;
     let start = cfg.prompt;
-    if (resume && s.context > CONTEXT_CAP) {
+    if (resume && s.context > this.contextCap) {
       // picking that one up would re-read all of it on every step: a fresh one, with their last notes
       resume = undefined;
       start = withText(cfg.prompt, FRESH(s.handoff));
@@ -1459,8 +1463,12 @@ export class RealCrew implements Crew {
     const roster = this.roster(agentId);
     const prompt = roster ? withText(withMail, roster) : withMail;
     const base = cfg.lean ? `${cfg.system}\n\n${OFFICE_TALK}\n\n${TERSE}` : `${cfg.system}\n\n${POWERS}\n\n${OFFICE_TALK}\n\n${TERSE}`;
-    const system = s.frugal ? `${base}\n\n${FRUGAL}` : base;
-    const effort = s.frugal ? (cfg.effort ? FRUGAL_EFFORT[cfg.effort] ?? cfg.effort : 'medium') : cfg.effort;
+    // lean: asked to keep usage low, or everyone is (Settings → Pace)
+    const lean = s.frugal || !!this.settings.leanAll;
+    const system = lean ? `${base}\n\n${FRUGAL}` : base;
+    // no effort given means real work: the pace's work effort, or the model's own
+    const want = 'effort' in cfg ? cfg.effort : this.settings.workEffort || undefined;
+    const effort = lean ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
     this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, engine: s.engine, model: cfg.model ?? (s.model || this.defaultModel(s)), skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start Claude Code: ${e.message}`);
@@ -1808,7 +1816,7 @@ export class RealCrew implements Crew {
       this.launch(agentId, { ...cfg, prompt: `${FRESH(note)}\n\nCarry on from there.` });
       return this.flushQueued(agentId, s);
     }
-    if (!msg.ok || !s.alive || s.phase !== 'work' || (msg.context ?? 0) <= CONTEXT_CAP || s.permissions.length) return;
+    if (!msg.ok || !s.alive || s.phase !== 'work' || (msg.context ?? 0) <= this.contextCap || s.permissions.length) return;
     s.handover = 1;
     this.bridge.send(agentId, HANDOVER_ASK);
   }

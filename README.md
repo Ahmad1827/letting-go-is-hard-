@@ -22,18 +22,34 @@ npm run dist:linux   # Linux AppImage
 New hires sit **idle** until you give them something to do: message them, or tick
 **Come up with ideas** in their panel (or type `/ideas on` in their terminal). Ticked,
 they loop through the cycle below on their own, but only once you've left them with nothing
-to do for 5 minutes (change it under *Settings → Pitches*); a message from you in that time
+to do for 5 minutes (change it under *Settings → Pace & usage*); a message from you in that time
 puts them to work on that instead.
 
-Looking for an idea is kept cheap: it runs on Haiku by default (*Settings → Pitches*), in a
+Looking for an idea is kept cheap: it runs on Haiku by default (*Settings → Pace & usage*), in a
 lean session with no MCP servers, subagents, skills or web searches, and the agent is handed a summary
 of every project so it reads a few files instead of exploring. Approved work runs on the
 agent's own model with everything.
 
+**Pace & usage** (in *Settings*) trades how hard and fast everyone works against how much of
+your plan it uses. Pick a preset, or set the knobs yourself (that makes it *Custom*):
+
+| | Thrifty | Balanced (default) | Full speed |
+|---|---|---|---|
+| Approved work thinks at | medium effort | the model's own | the model's own |
+| Answers, replies, looking for ideas | low effort | medium | the model's own |
+| Everyone works lean (reads only what they need, no subagents, one effort level lower) | yes | no | no |
+| Workers with no model picked use | Haiku | Sonnet | Claude Code's default |
+| Fresh conversation past | 60k tokens | 100k | 200k |
+| Messages to colleagues per person per 10 min | 3 | 6 | 12 |
+| Pitch after this long with nothing to do | 30 min | 5 min | 2 min |
+| Look for ideas with | Haiku | Haiku | their own model |
+
+Changes apply the next time each agent starts working on something.
+
 Other ways tokens are saved without hurting the work:
 
 - **Effort to match the job.** Answering a question, answering a colleague, working out what you
-  asked for and looking for ideas run at medium effort; approved work keeps the model's full effort.
+  asked for and looking for ideas run at lower effort than approved work (set under *Pace & usage*).
 - **Shared prompt cache.** Agents start with `--exclude-dynamic-system-prompt-sections`, so the
   folder and git status go in the first message and the rest of Claude Code's prompt is cached
   once for everyone instead of once per agent.
@@ -122,12 +138,18 @@ permission prompts:
 **Pictures:** paste (Ctrl+V) or drop pictures into an agent's message box, the "do this
 instead" box on a pitch, or a new team's task. They go to Claude along with your words.
 
-**Shell:** the first tab in the terminal view is a real terminal: bash in WSL on Windows
-(it needs `python3` there, which Ubuntu has), so `cd`, `ls` and everything else work.
-`claude linda` or `claude team alpha` opens that person's or team's terminal right in the tab;
-`claude` on its own runs Claude Code in the current folder. Only Ctrl+C ends either one: if
-Claude Code exits by itself it picks the conversation back up. Right-click a person's tab to
-fire them, or a team's to disband it.
+**Shells:** the terminal view is nothing but real terminals: bash in WSL on Windows (it
+needs `python3` there, which Ubuntu has), so `cd`, `ls` and everything else work. Open as many
+as you like with `[+] new shell`. They **keep running when you close the app** (and keep WSL
+running with them), and come back with their last output when you open it again; only ✕ on a
+shell (or *Close shell* on its tab's right-click menu), or `exit` in it, ends one.
+
+Every team and everyone in the office is listed down the side. **Drag one onto a shell** (or
+its tab) and their terminal opens in that shell and stays there, across restarts too, until
+Ctrl+C or *✕ back to the shell*. A click puts them in the shell you're in; right-click to
+open them in a new shell, fire them or disband the team. `claude linda` or `claude team alpha`
+typed in a shell does the same as a drag; `claude` on its own runs Claude Code in the current
+folder. Only Ctrl+C ends it: if Claude Code exits by itself it picks the conversation back up.
 
 **Music:** lo-fi office music plays in the background, generated live in the app (no audio
 files). Turn it off or change the volume in the *Music* panel; it remembers your choice.
@@ -182,13 +204,13 @@ an approval, so new work still comes to you as a pitch. Inside a team the manage
 final say. Someone sending more than 12 messages in 10 minutes is told to wrap it up. Windows can be
 dragged, resized and minimized, and the history is kept between runs.
 
-**Terminal view** (the `>_` icon in the top bar, or **T**): the office as nothing but
-terminals, all in one grid, groups and people alike. Drag one to move it (the order is kept);
-click one to zoom in and work in it. Esc (with an empty prompt), `[esc] all` or Ctrl + scroll
-down zooms back out, Ctrl + scroll up over a terminal zooms into it. The numbered tabs along
-the top jump straight to any terminal (Alt + its number) and flag the ones waiting on you, a
-pitch included; the line along the bottom counts who's busy and what's waiting. `[+] new
-group` puts agents together.
+**Terminal view** (the `>_` icon in the top bar, or **T**): your shells in one grid, with the
+office's teams and people down the side (see *Shells*). Drag a shell to move it (the order is
+kept); click one to zoom in and work in it. Esc, `[esc] all` or Ctrl + scroll down zooms back
+out, Ctrl + scroll up over a shell zooms into it. The numbered tabs along the top jump straight
+to any shell (Alt + its number) and flag the ones showing someone who's waiting on you, a pitch
+included (the side list flags them too); the line along the bottom counts who's busy and what's
+waiting. `[+] new group` puts agents together.
 
 **Themes:** the whole app follows one theme: the terminals, the office's panels, and the
 view out of the office window. *normal* (Claude Code dark, the city at night), *purple*
@@ -267,5 +289,7 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 - `src/ui/hud.ts`: what's in the side panels.
 - `src/ui/panels.ts`: the tab rail, sliding panels and pixel icons.
 - `src/ui/windows.ts`: Settings and the Work Board.
+- `src/ui/deck.ts`, `src/ui/shell.ts`, `electron/shell.mjs`: the terminal view and its shells, which outlive the app.
+- `src/agents/pace.ts`: the *Pace & usage* presets.
 - `src/ui/paste.ts`: pasting and dropping pictures into text boxes.
 - `src/audio/lofi.ts`: the generated lo-fi music.

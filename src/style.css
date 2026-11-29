@@ -531,7 +531,11 @@ body.leaving #dock { transform: translateY(-160%); opacity: 0; }
 .shell-over[hidden] { display: none; }
 .shell-over .term-win.docked { position: relative; flex: 1; min-height: 0; width: 100%; height: auto; max-width: none; resize: none; animation: none; border: none; }
 .shell-over .term-bar { display: none; }
-.shell-hint { flex: none; padding: 3px 10px; color: var(--t-dim); background: var(--t-bar); border-bottom: 1px solid var(--t-line); }
+.shell-hint { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; color: var(--t-dim); background: var(--t-bar); border-bottom: 1px solid var(--t-line); }
+.shell-hint b { color: var(--t-ink); }
+.shell-back, .shell-close { margin-left: auto; padding: 1px 8px; background: none; border: 1px solid transparent; border-radius: 0; box-shadow: none; color: var(--t-dim); font: inherit; cursor: pointer; }
+.shell-back:hover, .shell-close:hover { color: var(--t-ink); border-color: var(--t-line); }
+.shell-close.sure { color: var(--t-err); border-color: var(--t-err); }
 
 /* right-click on a tab */
 .deck-menu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 160px; padding: 3px; background: var(--t-bar); border: 1px solid var(--t-line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); font: 12.5px/1.4 'Cascadia Mono', Consolas, monospace; }
@@ -903,9 +907,44 @@ body.deck-on #clock { display: none; }
 #deck-group { color: var(--d-green); }
 @keyframes deck-blink { 50% { opacity: 0.35; } }
 
+/* the shells, and the office down the side */
+#deck-main { flex: 1; min-height: 0; display: flex; }
+#deck-side {
+  flex: none;
+  width: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 6px;
+  background: var(--t-bar);
+  border-left: 1px solid var(--d-line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--d-line) transparent;
+}
+#deck-side h5 { margin: 6px 4px 3px; color: var(--d-dim); font: bold 11px var(--d-mono); letter-spacing: 1.5px; text-transform: uppercase; }
+#deck-side h5:first-child { margin-top: 0; }
+.side-who { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; text-align: left; background: none; border: 1px solid transparent; border-radius: 0; box-shadow: none; color: var(--d-ink); font: inherit; cursor: grab; }
+.side-who:hover { background: var(--t-hover); border-color: var(--d-line); }
+.side-who:active { cursor: grabbing; }
+.side-who.team .side-name { font-weight: bold; }
+.side-who .dot { width: 7px; height: 7px; flex: none; }
+.side-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-at { flex: none; color: var(--d-dim); font-size: 11px; }
+.side-who .flag { color: var(--t-bg); background: var(--d-amber); padding: 0 4px; animation: deck-blink 1.2s steps(2, jump-none) infinite; }
+.side-none { margin: 0 6px 4px; color: var(--d-dim); }
+.side-tip { margin: auto 4px 0; padding-top: 10px; color: var(--d-dim); font-size: 11px; }
+/* a team or person on its way to a shell */
+body.dragging-who .tile { box-shadow: 0 0 0 1px var(--d-line); }
+.tile.drop-into, body.dragging-who .tile.drop-into { box-shadow: 0 0 0 2px var(--d-green); }
+.tile.drop-into::after { content: 'drop to open their terminal here'; position: absolute; inset: 28px 0 0; display: grid; place-items: center; background: color-mix(in srgb, var(--t-bg) 70%, transparent); color: var(--d-green); z-index: 7; pointer-events: none; }
+.deck-tab.drop-into { box-shadow: inset 0 0 0 1px var(--d-green); }
+@media (max-width: 640px) { #deck-side { width: 130px; } }
+
 /* the terminals */
 #deck-grid {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   display: grid;

@@ -1,3 +1,4 @@
+import { PACE_DEFAULTS } from './pace';
 import type { AgentEvent, AgentStatus, Decision, Idea, Phase, Picture, ProjectInfo, Role, Settings, Team, TermLine } from './types';
 
 /** One of the plan's usage windows, as Claude Code reports it. */
@@ -163,9 +164,8 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: '',
   defaultSkills: [],
   approvals: 'auto',
-  pitchAfterMin: 5,
-  pitchModel: 'claude-haiku-5-5',
   onClose: 'ask',
+  ...PACE_DEFAULTS,
 };
 
 export const engineIn = (s: Settings, id: string) => s.engines.find((e) => e.id === id) ?? s.engines[0];
