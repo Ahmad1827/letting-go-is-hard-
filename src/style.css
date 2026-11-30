@@ -540,6 +540,9 @@ body.leaving #dock { transform: translateY(-160%); opacity: 0; }
 .shell-tile { display: flex; flex-direction: column; background: var(--t-bg); border: 1px solid var(--t-border); }
 .shell-tile .term-bar { align-items: center; gap: 12px; height: 28px; }
 .shell-tile .term-tab { color: var(--t-ink); font-weight: bold; }
+.shell-cost { flex: none; color: var(--d-green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+.shell-cost.hot, .deck-plan.hot { color: var(--d-amber); }
+.deck-plan { color: var(--d-green); }
 .shell-tip { color: var(--t-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .shell-win { position: relative; flex: 1; min-height: 0; }
 .shell-screen { position: absolute; inset: 0; padding: 6px 0 0 8px; }

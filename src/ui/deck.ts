@@ -1,5 +1,6 @@
 import { bus } from '../bus';
-import type { Team } from '../agents/types';
+import type { Limits } from '../agents/crew';
+import type { AgentActivity, Team } from '../agents/types';
 import { byId, el } from './dom';
 import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
 import { NAMES, panels, type PanelName } from './panels';
@@ -30,11 +31,17 @@ const DRAG_PX = 6;
 /** What a dragged team or person carries: a:<agent> or t:<team>. */
 const WHO = 'application/x-lgih-who';
 
-interface Tile { key: string; box: HTMLElement; title: HTMLElement }
+interface Tile { key: string; box: HTMLElement; title: HTMLElement; cost: HTMLElement }
 
 let agents: AgentView[] = [];
 let teams: Team[] = [];
 let approvals: ApprovalView[] = [];
+let limits: Limits | null = null;
+try {
+  limits = JSON.parse(localStorage.getItem('lgih.limits') ?? 'null');
+} catch {
+  limits = null;
+}
 let on = false;
 /** The shells, in tab order; null until the running ones have been asked for. */
 let shellIds: string[] | null = null;
@@ -236,6 +243,29 @@ function draggable(box: HTMLElement) {
   });
 }
 
+/** What uses the plan: someone thinking, reading, writing, running or talking. Idle, done or waiting on you costs nothing. */
+const SPENDING: AgentActivity[] = ['thinking', 'reading', 'writing', 'running', 'talking'];
+const spending = (a: AgentView) => SPENDING.includes(a.activity);
+
+/** Everyone in a:<agent> or t:<team>. */
+function peopleIn(key: string) {
+  if (key.startsWith('a:')) return agents.filter((a) => a.id === key.slice(2));
+  const t = teams.find((x) => x.id === key.slice(2));
+  return t ? agents.filter((a) => a.id === t.manager || t.workers.includes(a.id)) : [];
+}
+
+/** Whether a shell is using the plan right now, in words, for its bar. */
+function costOf(id: string): { text: string; hot: boolean; tip: string } {
+  const s = shellFor(id);
+  if (s.claudeRunning) return { text: '● Claude Code open · uses your plan when you talk to it', hot: true, tip: 'Claude Code is running here. It only uses your plan while it answers you. Ctrl+C ends it.' };
+  const who = s.viewing;
+  if (!who) return { text: '○ plain shell · free', hot: false, tip: 'A normal terminal. Commands here never touch your Claude plan; only typing claude does.' };
+  const busy = peopleIn(who).filter(spending);
+  if (!busy.length) return { text: '○ idle · free', hot: false, tip: 'Nobody here is working, so nothing is being used. Sending them a message starts work, which uses your plan.' };
+  const names = busy.map((a) => a.name).join(', ');
+  return { text: `● ${names} working · using your plan`, hot: true, tip: `${names} ${busy.length === 1 ? 'is' : 'are'} working, which uses your plan. The ■ stop button in their terminal stops them; Settings → Pace & usage makes everyone cheaper.` };
+}
+
 function sync() {
   if (!on) return;
   if (!shellIds) return void loadShells();
@@ -257,11 +287,12 @@ function sync() {
     dropTarget(box, id);
     const bar = el('header', 'term-bar');
     const title = el('span', 'term-tab');
-    bar.append(title, el('span', 'shell-tip', 'drag a team here · claude runs Claude Code · Ctrl+C ends it'), closeButton(id));
+    const cost = el('span', 'shell-cost');
+    bar.append(title, cost, el('span', 'shell-tip', 'drag a team or person here · type claude for Claude Code'), closeButton(id));
     box.append(bar);
     grid().append(box);
     mountShell(box, id);
-    tiles.set(id, { key: id, box, title });
+    tiles.set(id, { key: id, box, title, cost });
   }
   // keep them in the same order as the tabs
   const boxes = want.map((id) => tiles.get(id)!.box);
@@ -272,6 +303,7 @@ function sync() {
   layout();
   renderTabs();
   renderSide();
+  renderStatus();
 }
 
 function layout() {
@@ -282,6 +314,10 @@ function layout() {
     t.box.classList.toggle('need', !!who && needs(who));
     const { text, who: name } = shellLabel(t.key);
     t.title.textContent = name ? `${text} · ${name}` : text;
+    const c = costOf(t.key);
+    t.cost.textContent = c.text;
+    t.cost.title = c.tip;
+    t.cost.classList.toggle('hot', c.hot);
   }
   byId('deck-out').hidden = !zoomed;
 }
@@ -481,13 +517,16 @@ function renderTabs() {
 function renderStatus() {
   if (!on) return;
   const count = (f: (a: AgentView) => boolean) => agents.filter(f).length;
-  const busy = count((a) => a.status.phase === 'work' || a.status.phase === 'research');
   const pitches = count((a) => !!a.status.pitch);
   const n = shellIds?.length ?? 0;
-  const left = [`${n} shell${n === 1 ? '' : 's'}`, `${agents.length} agent${agents.length === 1 ? '' : 's'}`, `${teams.length} group${teams.length === 1 ? '' : 's'}`, `${busy} busy`];
+  const burning = agents.filter(spending).length + (shellIds ?? []).filter((id) => shellFor(id).claudeRunning).length;
+  const left = [`${n} shell${n === 1 ? '' : 's'}`, `${agents.length} agent${agents.length === 1 ? '' : 's'}`, `${teams.length} group${teams.length === 1 ? '' : 's'}`];
   if (pitches) left.push(`${pitches} pitch${pitches === 1 ? '' : 'es'} waiting`);
   if (approvals.length) left.push(`${approvals.length} need${approvals.length === 1 ? 's' : ''} you`);
-  byId('deck-status-left').replaceChildren(el('b', undefined, '✻ office  '), left.join(' · '));
+  const five = limits?.windows?.five_hour;
+  const plan = el('span', `deck-plan${burning ? ' hot' : ''}`, `${burning ? `● ${burning} using your plan` : '○ nothing using your plan'}${five ? ` · 5h ${Math.round(five.utilization * 100)}%` : ''}`);
+  plan.title = 'Plain shells are free. Only agents at work, and Claude Code you start with claude, use your plan. The Usage panel has the details.';
+  byId('deck-status-left').replaceChildren(el('b', undefined, '✻ office  '), plan, `  ${left.join(' · ')}`);
   byId('deck-status-right').textContent = `alt+n jump · esc back · ctrl+scroll zoom · t office   ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }
 
@@ -601,6 +640,10 @@ export function initDeck() {
     teams = list;
     queueMicrotask(sync);
   });
+  bus.on('usage:limits', (l: Limits) => {
+    limits = l;
+    renderStatus();
+  });
   bus.on('approvals', (list: ApprovalView[]) => {
     approvals = list;
     if (!on) return;
@@ -614,6 +657,7 @@ export function initDeck() {
     layout();
     renderTabs();
     renderSide();
+    renderStatus();
   });
   // "open their terminal" from anywhere opens it in a shell here
   bus.on('term:open', (id: string) => on && shellIds && agents.some((a) => a.id === id) && place(`a:${id}`));
