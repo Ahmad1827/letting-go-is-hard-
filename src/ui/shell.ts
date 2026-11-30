@@ -74,7 +74,19 @@ export class Shell {
   /** Catching up on what it printed while the app was closed: escape sequences only update the state. */
   private replaying = false;
   /** Claude Code is running in it: Ctrl+C ends that session. */
-  private cli = false;
+  private cliOn = false;
+  private get cli() {
+    return this.cliOn;
+  }
+  private set cli(on: boolean) {
+    if (on === this.cliOn) return;
+    this.cliOn = on;
+    bus.emit('shells:changed');
+  }
+  /** Claude Code itself is running in it (and so using the plan when you talk to it). */
+  get claudeRunning() {
+    return this.cliOn;
+  }
   /** `claude <name>` is waiting in it (ends with Ctrl+C). */
   private waiting: string | null = null;
   /** Someone's office terminal shown over the shell. */
