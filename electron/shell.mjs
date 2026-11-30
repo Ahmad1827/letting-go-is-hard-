@@ -24,8 +24,9 @@ import { settings } from './settings.mjs';
  *   sequence the page picks up to show that person's terminal in the tab,
  *   then waits; Ctrl+C there ends it and drops back to the prompt.
  * - `claude` with anything else runs Claude Code itself in the current
- *   folder. It doesn't end by exiting (it picks the conversation back up):
- *   only Ctrl+C in the tab ends it, which the page sends as a "stop" message.
+ *   folder. /exit (any clean exit) or Ctrl+C in the tab ends it (the page
+ *   sends Ctrl+C as a "stop" message); if it crashes, it picks the
+ *   conversation back up.
  */
 
 const RC = String.raw`
@@ -41,15 +42,18 @@ claude() {
   fi
   rm -f "$LGIH_STOP"
   printf '\033]7337;cli;1\007'
-  local first=1 start
+  local first=1 start code
   while :; do
     start=$SECONDS
     if [ $first = 1 ]; then command claude "$@"; else command claude --continue; fi
+    code=$?
     if [ -e "$LGIH_STOP" ]; then rm -f "$LGIH_STOP"; break; fi
+    # a clean exit (/exit, or --help and the like) means done; only a crash is picked back up
+    if [ $code = 0 ]; then break; fi
     # gone straight away: something's wrong, don't spin
     if [ $((SECONDS - start)) -lt 3 ]; then break; fi
     first=0
-    printf '\n\033[2m(Claude Code exited, picking the conversation back up. Ctrl+C ends the session.)\033[0m\n'
+    printf '\n\033[2m(Claude Code stopped unexpectedly, picking the conversation back up. /exit or Ctrl+C ends the session.)\033[0m\n'
   done
   printf '\033]7337;cli;0\007'
 }

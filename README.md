@@ -183,7 +183,7 @@ its tab) and their terminal opens in that shell and stays there, across restarts
 Ctrl+C or *✕ back to the shell*. A click puts them in the shell you're in; right-click to
 open them in a new shell, fire them or disband the team. `claude linda` or `claude team alpha`
 typed in a shell does the same as a drag; `claude` on its own runs Claude Code in the current
-folder. Only Ctrl+C ends it: if Claude Code exits by itself it picks the conversation back up.
+folder. /exit or Ctrl+C ends it; if Claude Code crashes it picks the conversation back up.
 
 **Music:** lo-fi office music plays in the background, generated live in the app (no audio
 files). Turn it off or change the volume in the *Music* panel; it remembers your choice.

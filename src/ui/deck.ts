@@ -257,7 +257,7 @@ function peopleIn(key: string) {
 /** Whether a shell is using the plan right now, in words, for its bar. */
 function costOf(id: string): { text: string; hot: boolean; tip: string } {
   const s = shellFor(id);
-  if (s.claudeRunning) return { text: '● Claude Code open · uses your plan when you talk to it', hot: true, tip: 'Claude Code is running here. It only uses your plan while it answers you. Ctrl+C ends it.' };
+  if (s.claudeRunning) return { text: '● Claude Code open · uses your plan when you talk to it', hot: true, tip: 'Claude Code is running here. It only uses your plan while it answers you. /exit or Ctrl+C ends it.' };
   const who = s.viewing;
   if (!who) return { text: '○ plain shell · free', hot: false, tip: 'A normal terminal. Commands here never touch your Claude plan; only typing claude does.' };
   const busy = peopleIn(who).filter(spending);
