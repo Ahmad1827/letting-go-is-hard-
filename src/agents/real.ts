@@ -287,6 +287,7 @@ How your team works:
 - Each worker builds on their own branch started from yours and commits. Their summary comes back to you as a message naming their branch.
 - Review their work (git log, git diff), merge it into your branch (git merge <branch>), fix conflicts, and run the checks. You can build parts yourself too.
 - Only change files inside the project (reading anywhere on the PC is fine); ${COMMIT_RULES}; never switch branches.
+- Only an assign block gets a worker going. Saying you'll ask them, or a tell, doesn't: never end a turn waiting on a teammate you haven't handed a task.
 - When everything is merged and working, reply with a short summary for ${OWNER} and end with a line that says only: TEAM DONE
 ${TEAM_TALK(workers, 'you')}
 ${OWNER} may message you; answer briefly and take it into account.`;
