@@ -75,6 +75,8 @@ interface Staff {
   alive: boolean;
   /** Asked once already to finish with a pitch block. */
   nudged: boolean;
+  /** Manager: a turn ended with nobody on the team working, and they've been asked once to get it moving. */
+  stalled: boolean;
   permissions: Permission[];
   place: number;
   /** Standing in the office with the pitch on the table. */
@@ -242,6 +244,9 @@ const FRESH = (note: string | null) => `(This is a fresh conversation: the earli
 
 const TELL_WINDOW_MS = 10 * 60_000;
 
+/** A manager ended a turn, the job isn't done, and no worker has a task: nothing would ever happen next. */
+const STALLED = (workers: string) => `(Office note: your turn ended, but nobody on your team has a task, so ${workers} are all waiting for you and nothing is happening. If you meant someone to do something, you haven't asked them yet: hand it out now with an assign block. If what's left is yours, carry on with it. If everything is merged and working, finish with your summary and TEAM DONE. Only if you need ${OWNER} to answer something first, say what in one line and stop.)`;
+
 /** Claude Code's own tools that only look. They're fine anywhere on the PC, apart from where secrets are kept. */
 const LOOK_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const SECRET = /[\\/](\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker)([\\/]|$)|\.credentials|credentials\.json|id_(rsa|ed25519|ecdsa)|\.(pem|key|pfx|p12)$|[\\/]\.env(\.[\w.-]+)?$/i;
@@ -389,7 +394,7 @@ export class RealCrew implements Crew {
 
   private fresh(name: string): Staff {
     return {
-      name, phase: 'research', since: Date.now(), engine: this.settings.defaultEngine, model: this.settings.defaultModel, skills: [...(this.settings.defaultSkills ?? [])], ideas: false, frugal: false, workCwd: null, workMode: 'default', idea: null, seen: new Set(), alive: false, nudged: false, permissions: [], place: 0,
+      name, phase: 'research', since: Date.now(), engine: this.settings.defaultEngine, model: this.settings.defaultModel, skills: [...(this.settings.defaultSkills ?? [])], ideas: false, frugal: false, workCwd: null, workMode: 'default', idea: null, seen: new Set(), alive: false, nudged: false, stalled: false, permissions: [], place: 0,
       pitched: false, orders: null, ordersPictures: [], team: null, role: null, assignment: null, desk: null,
       activity: 'idle', lastShown: 0, usage: { tokens: 0, cost: 0 }, sessionCost: 0,
       session: null, launchCwd: '', resumeNext: false, context: 0, handoff: null, handover: 0, queued: [], later: [], lastReport: null, retry: null, held: null, inbox: [], live: '', turnTokens: 0, tools: new Map(),
@@ -808,6 +813,7 @@ export class RealCrew implements Crew {
       return;
     }
     this.note(agentId, `${OWNER}: ${text}${pictureNote(pictures)}`, { k: 'user', text, pics: pictures.length });
+    s.stalled = false;
     let message = content(text, pictures);
     if (s.stuck && !s.alive) {
       // the approved job never got going: try it again, with these words added to it
@@ -1562,6 +1568,8 @@ export class RealCrew implements Crew {
     }
     const busy = w.assignment !== null;
     w.assignment = busy ? `${w.assignment}; ${task}` : task;
+    const lead = this.staff.get(team.manager);
+    if (lead) lead.stalled = false;
     this.setPhase(w, 'work');
     w.idea = job.idea;
     if (busy && w.alive) return this.send(workerId, `Another task from ${this.nameOf(team.manager)}: ${task}`);
@@ -1862,6 +1870,7 @@ export class RealCrew implements Crew {
       s.lastReport = msg.text;
       const report = `${s.name} finished "${short(done, 200)}" on branch ${s.desk?.branch ?? 'the shared folder'}:\n${msg.text}`;
       const manager = this.staff.get(team.manager);
+      if (manager) manager.stalled = false;
       if (manager?.held) manager.inbox.push(report);
       else this.send(team.manager, report);
       this.note(team.manager, `${s.name} reported back`, { k: 'user', from: s.name, text: msg.text || `Finished "${short(done, 200)}"` });
@@ -1869,7 +1878,16 @@ export class RealCrew implements Crew {
       this.standby(agentId);
     } else if (team && s.role === 'manager') {
       if (TEAM_DONE.test(msg.text)) this.teamDone(team, msg.text);
-      else this.show(agentId, team.workers.some((w) => this.staff.get(w)?.assignment) ? 'standby' : 'thinking');
+      else if (team.workers.some((w) => this.staff.get(w)?.assignment)) {
+        s.stalled = false;
+        this.show(agentId, 'standby');
+      } else if (!s.stalled) {
+        // nobody is working and nothing will come back to them: e.g. "waiting for Sharon" without ever asking her
+        s.stalled = true;
+        this.note(agentId, 'Ended a turn with nobody on the team working; asked to get it moving');
+        this.send(agentId, STALLED(team.workers.map((w) => this.nameOf(w)).join(', ') || 'your workers'));
+        this.show(agentId, 'thinking');
+      } else this.emitNow(agentId, 'idle', 'Nobody on the team is working. Message them to carry on.');
     } else this.finishWork(agentId, msg.text);
   }
 
