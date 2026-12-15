@@ -9,6 +9,7 @@ import { Agent } from '../agents/Agent';
 import { DEFAULT_SETTINGS, type Crew, type CrewHooks, type CrewSave } from '../agents/crew';
 import { RealCrew, type AgentBridge } from '../agents/real';
 import { Sim } from '../agents/sim';
+import { upgrade, type Plan } from '../agents/pace';
 import type { AgentEvent, Ask, Decision, Handoff, Idea, Picture, ProjectInfo, Role, Settings, Team, TermEntry, TermLine } from '../agents/types';
 import type { AgentView, ApprovalView, PitchView } from '../ui/hud';
 import { onOfficeDrop } from '../ui/paste';
@@ -24,6 +25,8 @@ interface OfficeBridge {
   listProjects(): Promise<ProjectInfo[]>;
   agents?: AgentBridge;
   settings?: { get(): Promise<Settings>; set(next: Settings): Promise<Settings> };
+  /** The plan Claude Code is logged in on, if it can tell. */
+  usage?: { plan?(): Promise<Plan | null> };
   memory?: { load(): Promise<OfficeSave | null>; save(data: OfficeSave): void };
   app?: {
     close(): void;
@@ -845,7 +848,11 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private async loadSettings() {
-    const s = (await this.office()?.settings?.get()) ?? DEFAULT_SETTINGS;
+    const office = this.office();
+    let s = (await office?.settings?.get()) ?? DEFAULT_SETTINGS;
+    // no plan picked yet (a first run, or settings from before plans): the one Claude Code is logged in on
+    const up = upgrade(s, office ? await office.usage?.plan?.().catch(() => null) ?? null : null);
+    if (up) s = (await office?.settings?.set(up)) ?? up;
     this.crew.settings = s;
     bus.emit('settings', s);
   }

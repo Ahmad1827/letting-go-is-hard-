@@ -171,8 +171,10 @@ export interface Settings {
   pitchModel: string;
   /** On closing with work in progress. */
   onClose: 'ask' | 'finish' | 'stop';
-  /** The pace preset these knobs came from (see pace.ts), or 'custom'. */
-  pace: 'thrifty' | 'balanced' | 'full' | 'custom';
+  /** The Claude plan the pace knobs are sized for (see pace.ts). */
+  plan: 'pro' | 'max5' | 'max20' | 'api';
+  /** The style these knobs came from for that plan (see pace.ts), or 'custom'. */
+  pace: 'minimize' | 'normal' | 'nonstop' | 'full' | 'custom';
   /** Claude Code's --effort for approved work ('' = the model's own). */
   workEffort: '' | 'high' | 'medium' | 'low';
   /** --effort for answering, replying to colleagues and looking for ideas ('' = the model's own). */
@@ -185,6 +187,12 @@ export interface Settings {
   workerModel: string;
   /** Everyone works lean, as if each was asked to keep usage low. */
   leanAll: boolean;
+  /** Approved work may start subagents (each one is a whole new conversation's worth of usage). */
+  subagents: boolean;
+  /** Approved work loads your MCP servers; off, only a job that needs one (a hand-off with links) gets them. */
+  workMcp: boolean;
+  /** Watching the plan's usage windows: off, pause just before a limit, or spread usage evenly (see pacer.ts). */
+  pacer: 'off' | 'guard' | 'steady';
 }
 
 /** A skill installed in an engine, on offer to the staff. */

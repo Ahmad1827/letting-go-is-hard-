@@ -2,7 +2,7 @@ import { bus } from '../bus';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './pixels';
 import { DEFAULT_SETTINGS, engineIn, modelLabel } from '../agents/crew';
 import type { EngineConfig, Phase, Settings, Team } from '../agents/types';
-import { paceOf, PACES, type Effort } from '../agents/pace';
+import { hintFor, knobsFor, paceOf, PLANS, STYLES, type Effort, type Plan, type Style } from '../agents/pace';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
@@ -178,8 +178,22 @@ function initSettings() {
         presetBox.querySelectorAll<HTMLInputElement>('input').forEach((r) => (r.checked = r.value === draft.pace));
         custom.hidden = draft.pace !== 'custom';
       };
+      // the plan: how much there is to spend; picking another one resizes the style's knobs for it
+      const planSel = el('select');
+      for (const [v, p] of Object.entries(PLANS)) planSel.append(Object.assign(el('option', undefined, p.label), { value: v }));
+      planSel.value = draft.plan;
+      planSel.onchange = () => {
+        draft.plan = planSel.value as Plan;
+        if (draft.pace !== 'custom') Object.assign(draft, knobsFor(draft.plan, draft.pace));
+        renderPace();
+      };
+      const planHint = el('p', 'hint', PLANS[draft.plan].hint);
+      void detectedPlan().then((p) => {
+        if (p && planHint.isConnected) planHint.textContent = `${PLANS[draft.plan].hint} Claude Code is logged in on ${PLANS[p].label}${p === draft.plan ? '.' : `, not ${PLANS[draft.plan].label}.`}`;
+      });
+      // the style: how to spend it
       const presetBox = el('div', 'radios');
-      for (const [name, p] of Object.entries(PACES)) {
+      for (const [name, p] of Object.entries(STYLES) as [Style, (typeof STYLES)[Style]][]) {
         const l = el('label', 'check');
         const r = el('input');
         r.type = 'radio';
@@ -187,11 +201,11 @@ function initSettings() {
         r.value = name;
         r.checked = draft.pace === name;
         r.onchange = () => {
-          Object.assign(draft, p.knobs, { pace: name });
+          Object.assign(draft, knobsFor(draft.plan, name), { pace: name });
           renderPace();
         };
         const text = el('span');
-        text.append(el('b', undefined, p.label), `: ${p.hint}`);
+        text.append(el('b', undefined, p.label), `: ${hintFor(draft.plan, name)}`);
         l.append(r, text);
         presetBox.append(l);
       }
@@ -244,6 +258,8 @@ function initSettings() {
         changed();
       };
       paceBox.replaceChildren(
+        row('Your plan ', planSel),
+        planHint,
         presetBox,
         custom,
         row('Approved work thinks at ', select('workEffort', EFFORTS), ' effort'),
@@ -366,6 +382,14 @@ function since(ms: number) {
 const shortTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`);
 
 /** Hold (stop where they are) or reopen one person or a whole team. */
+/** The plan Claude Code is logged in on, asked once per run. */
+let planAsked: Promise<Plan | null> | null = null;
+function detectedPlan() {
+  const usage = (window as { office?: { usage?: { plan?(): Promise<Plan | null> } } }).office?.usage;
+  planAsked ??= usage?.plan ? usage.plan().catch(() => null) : Promise.resolve(null);
+  return planAsked;
+}
+
 function holdButton(event: 'agent:hold' | 'team:hold', id: string, held: boolean, who = '') {
   const b = el('button', 'small hold', held ? `Reopen${who}` : `Hold${who}`);
   b.title = held ? 'Pick up exactly where they stopped' : 'Stop them where they are, job and all, until you reopen them';

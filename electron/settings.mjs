@@ -40,14 +40,20 @@ const DEFAULTS = {
   pitchModel: 'claude-haiku-5-5',
   /** On closing with work in progress: 'ask', 'finish' in the background, or 'stop'. */
   onClose: 'ask',
-  /** How hard and fast everyone works (src/agents/pace.ts has the presets; this is 'balanced'). */
-  pace: 'balanced',
+  /**
+   * How hard and fast everyone works (src/agents/pace.ts has the presets; these knobs are Max 5x, normal).
+   * No plan until one is picked: the page fills it in from the Claude Code login the first time.
+   */
+  pace: 'normal',
   workEffort: '',
   quickEffort: 'medium',
   contextCap: 100_000,
   tellLimit: 6,
   workerModel: 'claude-sonnet-5-5',
   leanAll: false,
+  subagents: true,
+  workMcp: true,
+  pacer: 'guard',
 };
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
