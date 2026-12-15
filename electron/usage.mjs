@@ -125,3 +125,28 @@ export async function planUsage() {
     return { error: e.message };
   }
 }
+
+/**
+ * Which Claude plan the login is on, from what Claude Code saved with it:
+ * 'pro', 'max5', 'max20', 'api' (no claude.ai login, e.g. an API key) or null if unknown.
+ * Nothing secret leaves this function, only the plan's name.
+ */
+export async function planType() {
+  for (const file of loginFiles()) {
+    try {
+      const auth = (await readLogin(file)).claudeAiOauth;
+      if (!auth) continue;
+      const tier = String(auth.rateLimitTier ?? '').toLowerCase();
+      const sub = String(auth.subscriptionType ?? '').toLowerCase();
+      if (/20x/.test(tier)) return 'max20';
+      if (/5x/.test(tier) || sub === 'max') return 'max5';
+      if (sub === 'pro') return 'pro';
+      // team and enterprise seats sit between Pro and Max; Max 5x is the closer fit
+      if (sub === 'team' || sub === 'enterprise') return 'max5';
+      if (sub) return 'pro';
+    } catch {
+      // not there or unreadable: try the next place
+    }
+  }
+  return process.env.ANTHROPIC_API_KEY ? 'api' : null;
+}

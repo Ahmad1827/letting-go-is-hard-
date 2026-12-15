@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('office', {
     install: (engine, plugin) => ipcRenderer.invoke('skills:install', engine, plugin),
   },
   /** The Claude plan's usage right now, as Claude Code's /usage shows it. */
-  usage: { get: () => ipcRenderer.invoke('usage:get') },
+  usage: { get: () => ipcRenderer.invoke('usage:get'), plan: () => ipcRenderer.invoke('usage:plan') },
   /** Pictures for messages: the image on the system clipboard, or one at a web address. */
   pictures: {
     clipboard: () => ipcRenderer.invoke('picture:clipboard'),

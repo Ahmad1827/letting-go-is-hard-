@@ -9,7 +9,7 @@ import { listProjects } from './projects.mjs';
 import { setupShell } from './shell.mjs';
 import { setupHandoff } from './handoff.mjs';
 import { loadSettings, saveSettings, settings, testEngine } from './settings.mjs';
-import { planUsage } from './usage.mjs';
+import { planType, planUsage } from './usage.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -114,6 +114,7 @@ ipcMain.handle('settings:get', () => settings());
 ipcMain.handle('settings:set', (_e, next) => saveSettings(next));
 ipcMain.handle('engine:test', (_e, engine) => testEngine(engine));
 ipcMain.handle('usage:get', () => planUsage());
+ipcMain.handle('usage:plan', () => planType());
 // pictures for messages: a screenshot on the system clipboard (the page's paste event can miss it),
 // and an image dragged in from a web browser, which arrives as a link rather than a file
 ipcMain.handle('picture:clipboard', () => {
