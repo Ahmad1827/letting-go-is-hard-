@@ -175,6 +175,24 @@ function turnTally() {
 /** What Claude Code says when its login has run out or is missing: nothing works until the owner signs in again. */
 /** Claude Code's words when the plan's limit is reached ("5-hour limit reached ∙ resets 3pm", "You've hit your limit", "usage limit reached|<time>"). */
 const LIMIT_HIT = /\b(?:usage|session|weekly|5-hour|opus|sonnet|fable)?\s*limit (?:reached|exceeded)\b|\bhit your (?:\w+ )?limit\b/i;
+/**
+ * "resets 3pm", "resets 3:30pm (Europe/Bucharest)", "resets Mon 9am": the next
+ * time that clock time comes round here (on that weekday, if one is given), in unix seconds.
+ */
+export function resetTime(text, now = new Date()) {
+  const m = /\bresets\s+(?:(sun|mon|tue|wed|thu|fri|sat)\w*\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text);
+  if (!m) return undefined;
+  const h = (Number(m[2]) % 12) + (m[4].toLowerCase() === 'pm' ? 12 : 0);
+  const at = new Date(now);
+  at.setHours(h, Number(m[3] ?? 0), 0, 0);
+  if (m[1]) {
+    const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(m[1].toLowerCase());
+    at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7));
+  }
+  while (at <= now) at.setDate(at.getDate() + (m[1] ? 7 : 1));
+  return Math.round(at.getTime() / 1000);
+}
+
 /** A "successful" reply that is nothing but the notice. */
 const LIMIT_NOTICE = /^(?:claude ai usage limit reached|[\w\s-]{0,20}limit reached\s*(?:[∙·•|]|$)|you'?ve hit your (?:\w+ )?limit)/i;
 const SIGNED_OUT = /failed to authenticate|claude auth login|please run \/login|oauth token (has )?expired|not logged in|invalid api key/i;
@@ -215,7 +233,7 @@ function slim(m) {
     const signedOut = (!!m.is_error || m.subtype !== 'success' || /^failed to authenticate/i.test(said.trim())) && SIGNED_OUT.test(said);
     // the plan's limit: an error, or a short reply that is only the notice; it may carry the reset time
     const limited = LIMIT_HIT.test(said) && (!!m.is_error || m.subtype !== 'success' || LIMIT_NOTICE.test(said.trim()));
-    const resetsAt = limited ? Number(/\|(\d{10})\b/.exec(said)?.[1]) || undefined : undefined;
+    const resetsAt = limited ? Number(/\|(\d{10})\b/.exec(said)?.[1]) || resetTime(said) : undefined;
     return { kind: 'result', ok: m.subtype === 'success' && !limited, text: m.result ?? '', cost: m.total_cost_usd ?? 0, tokens, signedOut, limited, resetsAt };
   }
   // the plan's usage windows (5-hour, weekly), as fractions of the limit
