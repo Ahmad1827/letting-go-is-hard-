@@ -33,7 +33,7 @@ type Msg =
 type Content = string | ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } })[];
 
 /** `lean`: only looking around for an idea, so no MCP servers, subagents or web, and the short brief. */
-interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string }
+interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
 
 interface WorkRequest { project: string; projectPath: string | null; branch: string; isNew: boolean; base?: string; inPlace?: boolean }
 interface WorkPlace { cwd: string; path: string; mode: string; branch?: string; note: string }
@@ -1654,7 +1654,11 @@ export class RealCrew implements Crew {
     // no effort given means real work: the pace's work effort, or the model's own
     const want = 'effort' in cfg ? cfg.effort : this.settings.workEffort || undefined;
     const effort = lean ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
-    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, engine: s.engine, model: cfg.model ?? (s.model || this.defaultModel(s)), skills: s.skills }).catch((e: Error) => {
+    // MCP servers and subagents cost usage on every step: only when the pace allows them (a job with links to read always gets MCP)
+    const links = !!(s.idea?.handoff?.links.length || s.parcel?.links.length);
+    const noMcp = !cfg.lean && this.settings.workMcp === false && !links;
+    const noSubagents = !cfg.lean && (lean || this.settings.subagents === false);
+    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model: cfg.model ?? (s.model || this.defaultModel(s)), skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start Claude Code: ${e.message}`);
     });

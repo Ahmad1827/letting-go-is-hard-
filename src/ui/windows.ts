@@ -257,6 +257,16 @@ function initSettings() {
         draft.leanAll = lean.checked;
         changed();
       };
+      const check = (key: 'subagents' | 'workMcp') => {
+        const c = el('input');
+        c.type = 'checkbox';
+        c.checked = draft[key] !== false;
+        c.onchange = () => {
+          draft[key] = c.checked;
+          changed();
+        };
+        return c;
+      };
       paceBox.replaceChildren(
         row('Your plan ', planSel),
         planHint,
@@ -265,6 +275,8 @@ function initSettings() {
         row('Approved work thinks at ', select('workEffort', EFFORTS), ' effort'),
         row('Answers, replies and looking for ideas think at ', select('quickEffort', EFFORTS), ' effort'),
         row(lean, 'Everyone works lean: reads only what they need, no subagents, short messages (and one effort level lower)'),
+        row(check('subagents'), 'Approved work may start subagents (each one is a whole new conversation)'),
+        row(check('workMcp'), 'Approved work loads your MCP servers (their instructions and tools go with every step; a hand-off with links always gets them)'),
         row('Workers with no model picked use ', pickModel('workerModel', 'Claude Code default')),
         row('Start a fresh conversation past ', number('contextCap', 20, 500, 1000), ' thousand tokens'),
         row('At most ', number('tellLimit', 1, 50), ' messages to colleagues per person every 10 minutes'),

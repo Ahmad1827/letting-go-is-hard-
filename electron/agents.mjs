@@ -25,6 +25,8 @@ import { catalog, forget, skillPrompt } from './skills.mjs';
 const NOT_HERE = ['EnterWorktree', 'ExitWorktree'];
 /** Left out while someone is only looking around for an idea: the costly ways to look. */
 const LEAN_OFF = ['Agent', 'Task', 'WebSearch', 'WebFetch', 'Skill'];
+/** Left out when the pace says no subagents: each one is a whole new conversation. */
+const SUBAGENTS = ['Agent', 'Task'];
 
 /**
  * The standing instructions each conversation was given, by session id (a hash).
@@ -301,7 +303,7 @@ export function setupAgents(ipcMain, getWindow) {
   }
 
   /** (Re)start an agent's Claude Code session. */
-  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort }) {
+  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents }) {
     const eng = engine(engineId);
     stop(id);
     // their folder is gone (a merged job's worktree): the projects folder will do, in a new conversation
@@ -336,8 +338,9 @@ export function setupAgents(ipcMain, getWindow) {
     // a picked-up conversation still has the instructions it started with: hand over the new ones if they changed
     const stale = resume && briefOf(resume) !== hash;
     send(id, stale ? prefixed(`(Your standing instructions have changed. Where they differ from what you were told before, follow these:\n\n${brief})`, prompt) : prompt);
-    if (lean) args.push('--strict-mcp-config');
-    args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : [])].join(','), '--append-system-prompt', brief);
+    // lean, or the pace leaves them out: none of the owner's MCP servers (their instructions and tools go with every step)
+    if (lean || noMcp) args.push('--strict-mcp-config');
+    args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
     const launch = launchOf(eng);
     const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env: launch.env, windowsHide: true });
     entry.p = p;
