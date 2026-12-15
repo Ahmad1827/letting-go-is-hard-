@@ -587,7 +587,9 @@ export class RealCrew implements Crew {
   private limitHit(agentId: string, resetsAt?: number) {
     const full = Object.values(this.windows).filter((w) => w.utilization >= 0.98 && w.resetsAt * 1000 > Date.now());
     const reset = resetsAt ? resetsAt * 1000 : full.length ? Math.max(...full.map((w) => w.resetsAt * 1000)) : Date.now() + 30 * 60_000;
-    const at = new Date(reset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const d = new Date(reset);
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const at = d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
     this.note(agentId, `Hit the plan's usage limit (resets about ${at})`);
     for (const [id, s] of this.staff)
       if (s.phase !== 'home' && !s.held) {
