@@ -112,6 +112,13 @@ interface Staff {
   context: number;
   /** What to start a fresh conversation from when the old one is too big to pick up (their last summary). */
   handoff: string | null;
+  /** Asked to wrap up before a pause: the note for when they're held. */
+  pausing?: string | null;
+  pauseTimer?: number;
+  /** Told to wrap up, then reopened before they were held: their next note turn is skipped. */
+  pauseOff?: boolean;
+  /** When they were last put on hold (ms), to tell a cold conversation from a warm one. */
+  heldAt?: number;
   /** On the lighter model because their job was judged small (see fitFor). */
   lighter?: boolean;
   /** Asked for a handover note before their conversation is swapped for a fresh one: turns ended waiting for it. */
@@ -247,7 +254,23 @@ const HANDOVER_ASK = `(Office note: this conversation has got long, and every st
 <the job, what's done (branches, commits, what each teammate did), what's left, decisions made, anything you're waiting on>
 \`\`\`
 Keep it under 400 words. Don't do anything else this turn.)`;
-const FRESH = (note: string | null) => `(This is a fresh conversation: the earlier one got too long to keep.${note ? ` Your notes from it:\n\n${note}\n\n` : ' '}Check git log, git status and the files for anything else rather than guessing.)`;
+const FRESH = (note: string | null) => `(This is a fresh conversation: picking the earlier one back up would have meant re-reading all of it.${note ? ` Your notes from it:\n\n${note}\n\n` : ' '}Check git log, git status and the files for anything else rather than guessing.)`;
+
+/** Asked before a pause (the pacer), so they stop at a clean point and can carry on from a note. */
+const PAUSE_ASK = `(Office note: ${OWNER}'s plan is being paced, so you're about to be paused for a while. Finish the step you're on (don't start a new one), commit what works to your branch if your instructions allow committing, then write a handover note for yourself in a block like this:
+\`\`\`handover
+<the job, what's done (branches, commits), what's left, decisions made, anything you're waiting on>
+\`\`\`
+Keep it under 400 words, and stop there.)`;
+/** How long someone may take to wrap up before a pause holds them anyway. */
+const PAUSE_GRACE_MS = 4 * 60_000;
+/**
+ * A conversation left this long is out of the prompt cache, so picking it up
+ * re-reads all of it at full price; past COLD_CONTEXT tokens, carrying on from
+ * a handover note in a fresh one is cheaper.
+ */
+const CACHE_COLD_MS = 55 * 60_000;
+const COLD_CONTEXT = 30_000;
 
 const TELL_WINDOW_MS = 10 * 60_000;
 
@@ -465,6 +488,10 @@ export class RealCrew implements Crew {
     const s = this.staff.get(agentId);
     if (!s || s.held) return;
     s.held = s.pitched ? 'pitching' : s.phase;
+    s.heldAt = Date.now();
+    window.clearTimeout(s.pauseTimer);
+    s.pausing = null;
+    s.pauseOff = false;
     // stop the process but keep the job, branch and conversation for later
     this.stopProc(agentId);
     s.alive = false;
@@ -480,6 +507,32 @@ export class RealCrew implements Crew {
     this.note(agentId, why.replace('{name}', s.name));
     this.emitNow(agentId, 'idle', 'On hold');
     this.checkAllDone();
+  }
+
+  /**
+   * Hold at a clean point: someone mid-job finishes the step they're on and writes
+   * a handover note first, so nothing is cut off halfway and, after a long pause,
+   * they carry on from the note instead of re-reading a cold conversation. Anyone
+   * else (or anyone who takes too long) is held straight away.
+   */
+  pause(agentId: string, why: string) {
+    const s = this.staff.get(agentId);
+    if (!s || s.held || s.pausing) return;
+    if (!s.alive || s.phase !== 'work' || s.handover || s.permissions.length) return this.hold(agentId, why);
+    s.pausing = why;
+    this.note(agentId, `${s.name} is wrapping up the step they're on before a pause`);
+    this.bridge.send(agentId, PAUSE_ASK);
+    s.pauseTimer = window.setTimeout(() => {
+      if (this.staff.get(agentId) === s && s.pausing) this.hold(agentId, why);
+    }, PAUSE_GRACE_MS);
+  }
+
+  /** The handover note before a pause came: keep it for a fresh start, and hold them. */
+  private paused(agentId: string, s: Staff, text: string) {
+    const why = s.pausing ?? `${OWNER} put {name} on hold`;
+    const note = HANDOVER.exec(text)?.[1]?.trim();
+    if (note) s.handoff = note;
+    this.hold(agentId, why);
   }
 
   /**
@@ -512,6 +565,13 @@ export class RealCrew implements Crew {
 
   unhold(agentId: string) {
     const s = this.staff.get(agentId);
+    // still wrapping up for a pause that's been called off: they just carry on
+    if (s?.pausing) {
+      window.clearTimeout(s.pauseTimer);
+      s.pausing = null;
+      s.pauseOff = true;
+      return;
+    }
     if (!s?.held) return;
     this.heldForLogin.delete(agentId);
     const phase = s.held;
@@ -1668,12 +1728,15 @@ export class RealCrew implements Crew {
     let resume = s.resumeNext && s.session?.cwd === cwd ? s.session.id : undefined;
     s.resumeNext = false;
     let start = cfg.prompt;
-    if (resume && s.context > this.contextCap) {
+    // held long enough for the conversation to drop out of the prompt cache, with a note to carry on from
+    const cold = !!s.handoff && !!s.heldAt && Date.now() - s.heldAt > CACHE_COLD_MS && s.context > COLD_CONTEXT;
+    if (resume && (s.context > this.contextCap || cold)) {
       // picking that one up would re-read all of it on every step: a fresh one, with their last notes
       resume = undefined;
       start = withText(cfg.prompt, FRESH(s.handoff));
-      this.note(agentId, 'Starting a fresh conversation (the last one was too long to pick up)');
+      this.note(agentId, cold ? 'Starting a fresh conversation from their handover note (the last one went cold during the pause)' : 'Starting a fresh conversation (the last one was too long to pick up)');
     }
+    s.heldAt = undefined;
     s.handoff = null;
     if (!resume) s.context = 0;
     s.launchCwd = cwd;
@@ -1825,6 +1888,19 @@ export class RealCrew implements Crew {
         s.usage.cost += Math.max(0, msg.cost - s.sessionCost);
         s.sessionCost = msg.cost;
         if (msg.context) s.context = msg.context;
+        // a turn ending while they wrap up is the stopping point, note or not (if the job was in fact done, they say so when they're back)
+        if (s.pausing) {
+          this.paused(agentId, s, msg.text);
+          break;
+        }
+        // the pause was called off while they wrote the note: that turn was only the note
+        if (s.pauseOff) {
+          s.pauseOff = false;
+          if (HANDOVER.test(msg.text)) {
+            this.send(agentId, '(Office note: the pause was called off. Carry on with the job.)');
+            break;
+          }
+        }
         // the handover note itself; any other turn that ends meanwhile counts as usual
         if (s.handover && HANDOVER.test(msg.text)) {
           this.checkSize(agentId, s, msg);

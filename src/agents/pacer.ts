@@ -148,7 +148,8 @@ function update() {
     acting = true;
     for (const id of ids) {
       if (!held.includes(id)) held.push(id);
-      bus.emit('agent:hold', { id, on: true, why });
+      // soft: whoever is mid-job finishes the step they're on and writes a handover note first
+      bus.emit('agent:hold', { id, on: true, why, soft: true });
     }
     acting = false;
     save();

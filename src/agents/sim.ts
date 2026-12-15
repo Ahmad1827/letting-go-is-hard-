@@ -167,6 +167,11 @@ export class Sim implements Crew {
     this.hooks.emit({ agentId, activity: 'idle', detail: 'On hold' });
   }
 
+  /** Simulated staff have nothing to wrap up. */
+  pause(agentId: string) {
+    this.hold(agentId);
+  }
+
   /** Simulated staff use no plan: nothing to slow down. */
   setSlow() {}
 

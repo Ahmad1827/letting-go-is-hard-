@@ -101,6 +101,8 @@ export interface Crew {
   fire(agentId: string): void;
   /** Put someone on hold: they stop where they are, keeping their job, until reopened. `why` is the note for their log ({name} is them). */
   hold(agentId: string, why?: string): void;
+  /** Hold at a clean point: someone mid-job wraps up the step they're on and writes a handover note first. */
+  pause(agentId: string, why: string): void;
   /** The pacer says slow down (true): nobody goes looking for ideas of their own until it says go again. */
   setSlow(on: boolean): void;
   /** Off hold: pick up exactly where they stopped. */
