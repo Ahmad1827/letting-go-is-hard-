@@ -374,6 +374,11 @@ export class RealCrew implements Crew {
     this.current = next;
     if (next.pitchAfterMin !== was) for (const [id, s] of this.staff) if (s.phase === 'idle' && s.resting && !s.held) this.rest(id, s.resting === 'always');
   }
+  /** The pacer says slow down: nobody goes looking for ideas of their own (see pacer.ts). */
+  private slow = false;
+  setSlow(on: boolean) {
+    this.slow = on;
+  }
   /** The window is hidden: finish approved jobs, start nothing new. */
   private background = false;
   projects: ProjectInfo[] = [];
@@ -1477,10 +1482,16 @@ export class RealCrew implements Crew {
     // the clock starts now: a pitch only ever comes after a full stretch with nothing to do
     const wait = mins * 60_000;
     s.resting = always ? 'always' : 'ideas';
-    s.restTimer = window.setTimeout(() => {
+    const look = () => {
       if (this.staff.get(agentId) !== s || s.phase !== 'idle' || s.held || !(s.ideas || always)) return;
+      // the pacer says slow down: ask again in a minute
+      if (this.slow) {
+        s.restTimer = window.setTimeout(look, 60_000);
+        return;
+      }
       this.research(agentId, always && !s.ideas ? LOOK_AROUND : undefined, [], true);
-    }, wait);
+    };
+    s.restTimer = window.setTimeout(look, wait);
   }
 
   private backToResearch(agentId: string, message: Content) {

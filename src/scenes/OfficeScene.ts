@@ -239,7 +239,9 @@ export class OfficeScene extends Phaser.Scene {
       this.lightsOut(done);
     });
     bus.on('agent:fire', (id: string) => this.fire(id));
-    bus.on('agent:hold', ({ id, on }: { id: string; on: boolean }) => this.hold([id], on));
+    bus.on('agent:hold', ({ id, on, why }: { id: string; on: boolean; why?: string }) => this.hold([id], on, why));
+    // the pacer says slow down: nobody starts anything of their own
+    bus.on('pacer:slow', (on: boolean) => this.crew.setSlow(on));
     bus.on('team:hold', ({ id, on }: { id: string; on: boolean }) => {
       const t = this.teamList.find((x) => x.id === id);
       if (t) this.hold([t.manager, ...t.workers], on);
@@ -691,12 +693,12 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /** Put people on hold (they stop where they are) or reopen them. */
-  private hold(ids: string[], on: boolean) {
+  private hold(ids: string[], on: boolean, why?: string) {
     for (const id of ids) {
       if (!this.agents.has(id)) continue;
       if (on) {
         if (this.pending.delete(id)) this.pushApprovals();
-        this.crew.hold(id);
+        this.crew.hold(id, why);
       } else this.crew.unhold(id);
     }
     this.dirty = true;
