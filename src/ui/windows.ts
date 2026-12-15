@@ -282,6 +282,7 @@ function initSettings() {
         row('At most ', number('tellLimit', 1, 50), ' messages to colleagues per person every 10 minutes'),
         row('Pitch only after ', number('pitchAfterMin', 0, 240), ' minutes with nothing to do'),
         row('Look for ideas with ', pickModel('pitchModel', 'Their own model')),
+        row('Pacer: ', select('pacer', [['off', 'off'], ['guard', 'pause just before a limit'], ['steady', 'spread usage evenly (24/7)']])),
       );
     };
     renderPace();

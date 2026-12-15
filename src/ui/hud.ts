@@ -1,6 +1,8 @@
 import { bus } from '../bus';
 import { DEFAULT_SETTINGS, engineIn, type AgentUsage, type Limits } from '../agents/crew';
 import { nextTeamName } from '../agents/roles';
+import { describePace, type PaceReading } from '../agents/pacer';
+import type { PacerMode } from '../agents/pace';
 import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Role, Settings, SkillInfo, Team, TermEntry } from '../agents/types';
 import { Lofi } from '../audio/lofi';
 import { OWNER } from '../owner';
@@ -238,6 +240,8 @@ function initUsage() {
   let lastFetch = 0;
   let real = false;
   let staff: AgentView[] = [];
+  /** What the pacer makes of the numbers (see pacer.ts). */
+  let pace: { reading: PaceReading; mode: PacerMode } | null = null;
   try {
     limits = JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
@@ -249,7 +253,10 @@ function initUsage() {
   const renderTray = () => {
     const [first] = windows();
     tray.replaceChildren(...(first ? [meter(first[1].utilization)] : []));
-    tray.title = first ? `${WINDOW_NAMES[first[0]] ?? first[0]}: ${Math.round(first[1].utilization * 100)}%` : '';
+    const paced = pace && pace.mode !== 'off' ? `\n${describePace(pace.reading, pace.mode)}` : '';
+    tray.title = first ? `${WINDOW_NAMES[first[0]] ?? first[0]}: ${Math.round(first[1].utilization * 100)}%${paced}` : '';
+    // the pacer slowing down or pausing shows on the tab too
+    tray.dataset.pace = pace && pace.mode !== 'off' ? pace.reading.state : '';
   };
 
   const renderPop = () => {
@@ -270,6 +277,11 @@ function initUsage() {
       parts.push(el('p', 'hint', `Updated ${age < 1 ? 'just now' : `${age} min ago`}${limits!.status && limits!.status !== 'allowed' ? `, status: ${limits!.status}` : ''}.`));
     } else parts.push(el('p', 'hint', real ? 'No numbers yet.' : 'Simulated agents don’t use your plan.'));
     if (problem) parts.push(el('p', 'hint', problem));
+    if (pace && real) {
+      const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : pace.reading.state}`);
+      p.append(el('b', undefined, pace.mode === 'steady' ? 'Pacer (24/7): ' : 'Pacer: '), describePace(pace.reading, pace.mode));
+      parts.push(p, el('p', 'hint', 'Settings → Pace & usage picks how the pacer works.'));
+    }
 
     const used = staff.filter((a) => a.usage);
     parts.push(el('b', undefined, 'Per agent'));
@@ -335,6 +347,11 @@ function initUsage() {
   });
   bus.on('crew', (isReal: boolean) => {
     real = isReal;
+    renderPop();
+  });
+  bus.on('pacer', (reading: PaceReading, mode: PacerMode) => {
+    pace = { reading, mode };
+    renderTray();
     renderPop();
   });
   bus.on('agents', (views: AgentView[]) => {

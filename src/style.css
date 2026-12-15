@@ -453,6 +453,11 @@ select.role-pick option { text-transform: none; color: var(--ink); background: v
 .usage-table th { color: var(--dim); font-weight: normal; border-bottom: 1px solid var(--line); }
 .usage-table .total td { font-weight: bold; border-top: 1px solid var(--line); color: var(--gold); }
 .usage-table .meter { width: 80px; }
+.pace-line { margin: 0; padding: 4px 7px; background: var(--well); border: 2px solid var(--line); }
+.pace-line.pace-slow { border-color: #d8a020; }
+.pace-line.pace-stop { border-color: #d32f2f; }
+.mini-meter[data-pace='slow'] .meter { outline: 1px solid #d8a020; }
+.mini-meter[data-pace='stop'] .meter { outline: 1px solid #d32f2f; }
 
 .music { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 
