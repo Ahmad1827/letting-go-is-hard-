@@ -1,5 +1,5 @@
 import { OWNER } from '../owner';
-import { DEFAULT_SETTINGS, engineIn, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
+import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
@@ -252,6 +252,12 @@ const COLLEAGUE = (message: string, from: string) => `${message}
 /** Asked to keep usage low: everything drops one effort level (real work at the model's own goes to medium), and they're told how. */
 const FRUGAL_EFFORT: Record<string, string> = { high: 'medium', medium: 'low' };
 const FRUGAL = `${OWNER} wants you to keep usage low. Read only the files you need (search first instead of reading whole folders, and don't re-read what you've seen), run builds and tests only when they tell you something you need, don't start subagents, keep your messages short, and take the simplest approach that does the job.`;
+
+/**
+ * Whatever a command prints stays in the conversation and is re-read on every
+ * later step, so a noisy build or test run costs far more than it shows.
+ */
+const KEEP_IT_SHORT = `Everything a command prints or a file read returns stays in your conversation and is re-read on every later step, so keep it short: pipe long builds, test runs and logs through grep or tail to show what matters (the failures and errors, e.g. \`npm test 2>&1 | tail -40\`, or grep for "error"), read the part of a big file you need (search first, then read with an offset and limit) rather than all of it, and don't re-read a file you've already seen unless it changed. Never trim away an error you need to see.`;
 
 /** How everyone writes to the owner, told to all of them: they read a lot of terminals at once. */
 const TERSE = `How to write to ${OWNER}: they read many terminals at once, so be brief. Lead with the answer or the result in one line, then at most 3-5 short bullets if needed. No preamble, no recap of what you said before, no commit hashes, file lists or test counts unless asked; say only what ${OWNER} needs to know or check. Summaries when you finish follow the same rule.`;
@@ -1573,7 +1579,13 @@ export class RealCrew implements Crew {
   private fitFor(s: Staff, idea: Idea): { model?: string; effort?: string; full?: boolean; lighter: boolean; note?: string } {
     if (!this.settings.routing || !idea.size) return { lighter: false };
     // only being told to save usage themselves holds a large job back; a lean pace doesn't
-    if (idea.size === 'large') return s.frugal ? { lighter: false } : { effort: '', full: true, lighter: false, note: 'A large job: full effort' };
+    if (idea.size === 'large') {
+      if (s.frugal) return { lighter: false };
+      // the strongest model the pace allows for it, unless they have one picked
+      const big = this.settings.largeModel;
+      const model = !s.model && big && engineIn(this.settings, s.engine).models.some((x) => x.id === big) ? big : undefined;
+      return { model, effort: '', full: true, lighter: false, note: `A large job: full effort${model ? ` on ${modelName(this.settings, s.engine, model)}` : ''}` };
+    }
     if (idea.size === 'small' && !s.model) {
       const light = this.settings.pitchModel || 'claude-haiku-5-5';
       if (engineIn(this.settings, s.engine).models.some((x) => x.id === light)) return { model: light, effort: 'medium', lighter: true, note: 'A small job: on the lighter model' };
@@ -1727,7 +1739,7 @@ export class RealCrew implements Crew {
       s.workMode = place.mode;
       // leading a team is never handed to the lighter model; a large job gets the lead's full thinking
       const fit = this.fitFor(s, idea);
-      this.launch(team.manager, { cwd: place.cwd, model: s.model || undefined, system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined && !fit.lighter ? { effort: fit.effort, fullEffort: fit.full } : {}) });
+      this.launch(team.manager, { cwd: place.cwd, model: fit.lighter ? s.model || undefined : fit.model ?? (s.model || undefined), system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined && !fit.lighter ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       team.job = null;
       this.setupFailed(team.manager, idea, `Couldn't set up the team's work: ${(e as Error).message}`);
@@ -1836,7 +1848,7 @@ export class RealCrew implements Crew {
     // who's around goes with the prompt, not the system prompt, so a changing office doesn't spoil the prompt cache
     const roster = this.roster(agentId);
     const prompt = roster ? withText(withMail, roster) : withMail;
-    const base = cfg.lean ? `${cfg.system}\n\n${OFFICE_TALK}\n\n${TERSE}` : `${cfg.system}\n\n${POWERS}\n\n${OFFICE_TALK}\n\n${TERSE}`;
+    const base = cfg.lean ? `${cfg.system}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}` : `${cfg.system}\n\n${POWERS}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}`;
     // lean: asked to keep usage low, or everyone is (Settings → Pace)
     const lean = s.frugal || !!this.settings.leanAll;
     const system = lean ? `${base}\n\n${FRUGAL}` : base;

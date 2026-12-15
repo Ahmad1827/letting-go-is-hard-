@@ -193,6 +193,8 @@ export interface Settings {
   subagents: boolean;
   /** Approved work loads your MCP servers; off, only a job that needs one (a hand-off with links) gets them. */
   workMcp: boolean;
+  /** Model for large jobs when matching is on and they have none picked ('' = their usual one). */
+  largeModel: string;
   /** Match the model and effort to the size of the job: small jobs on the lighter model, large ones at full effort. */
   routing: boolean;
   /** Watching the plan's usage windows: off, pause just before a limit, or spread usage evenly (see pacer.ts). */

@@ -241,7 +241,7 @@ function initSettings() {
         l.append(...parts);
         return l;
       };
-      const pickModel = (key: 'workerModel' | 'pitchModel', first: string) => {
+      const pickModel = (key: 'workerModel' | 'pitchModel' | 'largeModel', first: string) => {
         const sel = modelOptions(first);
         sel.value = draft[key] ?? '';
         sel.onchange = () => {
@@ -276,6 +276,7 @@ function initSettings() {
         row('Answers, replies and looking for ideas think at ', select('quickEffort', EFFORTS), ' effort'),
         row(lean, 'Everyone works lean: reads only what they need, no subagents, short messages (and one effort level lower)'),
         row(check('routing'), 'Match the model and effort to the job: small jobs on the lighter model (back to the full one if they turn out bigger), large ones at full effort'),
+        row('Large jobs use ', pickModel('largeModel', 'their usual model'), ' (when matching is on and they have no model picked)'),
         row(check('subagents'), 'Approved work may start subagents (each one is a whole new conversation)'),
         row(check('workMcp'), 'Approved work loads your MCP servers (their instructions and tools go with every step; a hand-off with links always gets them)'),
         row('Workers with no model picked use ', pickModel('workerModel', 'Claude Code default')),
@@ -356,7 +357,7 @@ function initSettings() {
       el('p', 'hint', 'How hard and fast everyone works, against how much of your plan it uses. Changes apply the next time each agent starts working on something.'),
       paceBox,
       el('p', 'hint', 'Agents with "Come up with ideas" ticked only go looking for an idea once you have left them with nothing to do this long, counted from when they last had something to do. The pitch shows up in their terminal: 1 to approve, 2 to pass, or type what to do instead.'),
-      el('p', 'hint', 'To keep pitches cheap, looking for an idea uses this model (when their engine has it), with no MCP servers, subagents or web searches, and a ready-made summary of your projects. Approved work always runs on their own model with everything.'),
+      el('p', 'hint', 'To keep pitches cheap, looking for an idea uses this model (when their engine has it), with no MCP servers, subagents or web searches, and a ready-made summary of your projects. Approved work runs on their own model (or the one matched to the job, above), with the MCP servers and subagents the settings above allow.'),
       el('h4', undefined, 'Hand-offs'),
       handoffBox,
       el('h4', undefined, 'Closing with work in progress'),

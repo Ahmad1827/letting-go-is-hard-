@@ -54,6 +54,7 @@ const DEFAULTS = {
   subagents: true,
   workMcp: true,
   routing: true,
+  largeModel: '',
   pacer: 'guard',
 };
 
