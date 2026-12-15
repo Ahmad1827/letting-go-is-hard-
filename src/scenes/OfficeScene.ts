@@ -190,6 +190,7 @@ export class OfficeScene extends Phaser.Scene {
       pitch: (id, idea) => this.showPitch(id, idea),
       queue: (ids) => bus.emit('queue', ids.map((id) => this.agents.get(id)?.name ?? id)),
       limits: (l) => bus.emit('usage:limits', l),
+      spent: (kind, model, tokens) => bus.emit('usage:spent', { kind, model, tokens }),
       teams: (list) => {
         this.teamList = list;
         this.dirty = true;

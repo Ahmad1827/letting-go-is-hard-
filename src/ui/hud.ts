@@ -224,6 +224,46 @@ function meter(fraction: number) {
   return bar;
 }
 
+const SPEND_NAMES: Record<string, string> = {
+  work: 'Approved work', answers: 'Answers and plans', ideas: 'Looking for ideas', team: 'Talking to colleagues', handovers: 'Handover notes',
+};
+const SPENT_KEY = 'lgih.spent';
+/** Tokens by day (YYYY-MM-DD), by kind and by model. */
+type SpentLog = Record<string, { kinds: Record<string, number>; models: Record<string, number> }>;
+function spentLog(): SpentLog {
+  try {
+    return JSON.parse(localStorage.getItem(SPENT_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** Count a turn's tokens, keeping two weeks of days. */
+function addSpent(kind: string, model: string, n: number) {
+  const log = spentLog();
+  const day = (log[dayOf(Date.now())] ??= { kinds: {}, models: {} });
+  day.kinds[kind] = (day.kinds[kind] ?? 0) + n;
+  day.models[model] = (day.models[model] ?? 0) + n;
+  const oldest = dayOf(Date.now() - 14 * 86_400_000);
+  for (const d of Object.keys(log)) if (d < oldest) delete log[d];
+  try {
+    localStorage.setItem(SPENT_KEY, JSON.stringify(log));
+  } catch {
+    // not remembered: fine
+  }
+}
+function spentWeek() {
+  const from = dayOf(Date.now() - 6 * 86_400_000);
+  const out = { kinds: {} as Record<string, number>, models: {} as Record<string, number> };
+  for (const [d, v] of Object.entries(spentLog())) {
+    if (d < from) continue;
+    for (const [k, n] of Object.entries(v.kinds)) out.kinds[k] = (out.kinds[k] ?? 0) + n;
+    for (const [k, n] of Object.entries(v.models)) out.models[k] = (out.models[k] ?? 0) + n;
+  }
+  return out;
+}
+const modelLabelOf = (id: string) => settings.engines.flatMap((e) => e.models).find((m) => m.id === id)?.label ?? id;
+
 /**
  * Usage: the plan's windows (5-hour, weekly), fetched live from Claude like
  * Claude Code's /usage and also picked up from agents' turns, plus tokens per
@@ -281,6 +321,28 @@ function initUsage() {
       const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : pace.reading.state}`);
       p.append(el('b', undefined, pace.mode === 'steady' ? 'Pacer (24/7): ' : 'Pacer: '), describePace(pace.reading, pace.mode));
       parts.push(p, el('p', 'hint', 'Settings → Pace & usage picks how the pacer works.'));
+    }
+
+    // where it went: by kind of work and by model, over the last 7 days
+    const week = spentWeek();
+    const total = Object.values(week.kinds).reduce((a, b) => a + b, 0);
+    if (total) {
+      parts.push(el('b', undefined, 'Where it went (last 7 days)'));
+      const table = el('table', 'usage-table');
+      const rows = (map: Record<string, number>, label: (k: string) => string) =>
+        Object.entries(map).sort(([, a], [, b]) => b - a).forEach(([k, n]) => {
+          const tr = el('tr');
+          const bar = el('td');
+          bar.append(meter(n / total));
+          tr.append(el('td', undefined, label(k)), bar, el('td', undefined, `${Math.round((n / total) * 100)}%`), el('td', 'hint', tokens(n)));
+          table.append(tr);
+        });
+      rows(week.kinds, (k) => SPEND_NAMES[k] ?? k);
+      const byModel = el('tr');
+      byModel.append(el('th', undefined, 'By model'));
+      table.append(byModel);
+      rows(week.models, (m) => (m ? modelLabelOf(m) : 'Claude Code default'));
+      parts.push(table);
     }
 
     const used = staff.filter((a) => a.usage);
@@ -347,6 +409,10 @@ function initUsage() {
   });
   bus.on('crew', (isReal: boolean) => {
     real = isReal;
+    renderPop();
+  });
+  bus.on('usage:spent', ({ kind, model, tokens: n }: { kind: string; model: string; tokens: number }) => {
+    addSpent(kind, model, n);
     renderPop();
   });
   bus.on('pacer', (reading: PaceReading, mode: PacerMode) => {

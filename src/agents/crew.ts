@@ -1,6 +1,9 @@
 import { PACE_DEFAULTS } from './pace';
 import type { AgentEvent, AgentStatus, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Role, Settings, Team, TermLine } from './types';
 
+/** What a turn's tokens went on, for the breakdown in the usage panel. */
+export type SpendKind = 'work' | 'answers' | 'ideas' | 'team' | 'handovers';
+
 /** One of the plan's usage windows, as Claude Code reports it. */
 export interface UsageWindow { utilization: number; resetsAt: number }
 /** The plan's usage windows (e.g. five_hour, seven_day) and when they were last reported. */
@@ -79,6 +82,8 @@ export interface CrewHooks {
   queue(agentIds: string[]): void;
   /** Fresh numbers for the plan's usage windows. */
   limits(l: Limits): void;
+  /** A turn ended: what kind of work used how many tokens, on which model. */
+  spent(kind: SpendKind, model: string, tokens: number): void;
   /** The teams changed. */
   teams(list: Team[]): void;
   /** How many packages are lying in the mail room's inbox, waiting to be collected. */

@@ -1,5 +1,5 @@
 import { OWNER } from '../owner';
-import { DEFAULT_SETTINGS, engineIn, teamId, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
+import { DEFAULT_SETTINGS, engineIn, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
@@ -119,6 +119,8 @@ interface Staff {
   pauseOff?: boolean;
   /** When they were last put on hold (ms), to tell a cold conversation from a warm one. */
   heldAt?: number;
+  /** The model their current conversation was started on ('' = Claude Code's default). */
+  lastModel?: string;
   /** On the lighter model because their job was judged small (see fitFor). */
   lighter?: boolean;
   /** Asked for a handover note before their conversation is swapped for a fresh one: turns ended waiting for it. */
@@ -1760,7 +1762,9 @@ export class RealCrew implements Crew {
     const links = !!(s.idea?.handoff?.links.length || s.parcel?.links.length);
     const noMcp = !cfg.lean && this.settings.workMcp === false && !links;
     const noSubagents = !cfg.lean && (lean || this.settings.subagents === false);
-    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model: cfg.model ?? (s.model || this.defaultModel(s)), skills: s.skills }).catch((e: Error) => {
+    const model = cfg.model ?? (s.model || this.defaultModel(s));
+    s.lastModel = model ?? '';
+    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start Claude Code: ${e.message}`);
     });
@@ -1885,6 +1889,7 @@ export class RealCrew implements Crew {
         if (msg.signedOut) return this.signedOut(agentId);
         if (s.retry) break; // a resume that never got going; its exit starts a fresh one
         s.usage.tokens += msg.tokens;
+        this.hooks.spent(this.spendKind(s, msg.text), s.lastModel || s.model || '', msg.tokens);
         s.usage.cost += Math.max(0, msg.cost - s.sessionCost);
         s.sessionCost = msg.cost;
         if (msg.context) s.context = msg.context;
@@ -1931,6 +1936,14 @@ export class RealCrew implements Crew {
         }
         break;
     }
+  }
+
+  /** What the turn that just ended was for, before it moves them on. */
+  private spendKind(s: Staff, text: string): SpendKind {
+    if (s.handover || s.pausing || HANDOVER.test(text)) return 'handovers';
+    if (s.phase === 'work') return 'work';
+    if (s.phase === 'research') return s.lastCfg?.lean && !s.parcel ? 'ideas' : 'answers';
+    return 'team';
   }
 
   /** A small job that wasn't: a fresh conversation on their usual model and effort, told what the lighter one left behind. */
