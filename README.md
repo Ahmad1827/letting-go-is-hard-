@@ -43,6 +43,7 @@ The styles, as they are on Max 5x:
 | Answers, replies, looking for ideas | low effort | medium | low | the model's own |
 | Everyone works lean (reads only what they need, no subagents, one effort level lower) | yes | no | no | no |
 | Workers with no model picked use | Haiku | Sonnet | Sonnet | Claude Code's default |
+| Match the model and effort to the job | yes | yes | yes | no |
 | Approved work may start subagents | no | yes | no | yes |
 | Approved work loads your MCP servers | no | yes | no | yes |
 | Fresh conversation past | 60k tokens | 100k | 60k | 200k |
@@ -65,8 +66,20 @@ everything on. With an **API key** there are no usage windows, so the pacer is o
   of it whoever is working goes on hold until the line catches up. The work never stops for hours
   at a hard limit; on Pro that means one agent working in short stretches around the clock.
 
+When the pacer pauses the office, whoever is mid-job finishes the step they're on, commits what
+works and writes a handover note before going on hold, rather than being cut off halfway. After a
+pause of an hour or more they carry on from the note in a fresh conversation, since re-reading one
+that has dropped out of the prompt cache costs the whole conversation again.
+
 Reopening someone the pacer held lets them carry on through that pause. The usage panel says
-what the pacer is doing and until when.
+what the pacer is doing and until when, and where the last 7 days' usage went, by kind of work
+and by model.
+
+**Matching the model and effort to the job**: every pitch says whether the job is small, medium
+or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
+effort; if it turns out bigger, the agent says so and the job starts again on their usual model.
+A large job gets full effort even when the pace is set lower. A model you picked for someone
+always wins, and team leads are never moved to the lighter model.
 
 Changes apply the next time each agent starts working on something.
 
