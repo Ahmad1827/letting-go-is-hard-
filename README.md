@@ -31,18 +31,42 @@ of every project so it reads a few files instead of exploring. Approved work run
 agent's own model with everything.
 
 **Pace & usage** (in *Settings*) trades how hard and fast everyone works against how much of
-your plan it uses. Pick a preset, or set the knobs yourself (that makes it *Custom*):
+your plan it uses. Pick your **plan** (Pro, Max 5x, Max 20x or an API key; the first time it's
+read from Claude Code's login) and a **style**, and every knob is set to suit both. Change any
+knob yourself and it becomes *Custom*.
 
-| | Thrifty | Balanced (default) | Full speed |
-|---|---|---|---|
-| Approved work thinks at | medium effort | the model's own | the model's own |
-| Answers, replies, looking for ideas | low effort | medium | the model's own |
-| Everyone works lean (reads only what they need, no subagents, one effort level lower) | yes | no | no |
-| Workers with no model picked use | Haiku | Sonnet | Claude Code's default |
-| Fresh conversation past | 60k tokens | 100k | 200k |
-| Messages to colleagues per person per 10 min | 3 | 6 | 12 |
-| Pitch after this long with nothing to do | 30 min | 5 min | 2 min |
-| Look for ideas with | Haiku | Haiku | their own model |
+The styles, as they are on Max 5x:
+
+| | Minimize | Normal (default) | 24/7 | Full speed |
+|---|---|---|---|---|
+| Approved work thinks at | medium effort | the model's own | medium | the model's own |
+| Answers, replies, looking for ideas | low effort | medium | low | the model's own |
+| Everyone works lean (reads only what they need, no subagents, one effort level lower) | yes | no | no | no |
+| Workers with no model picked use | Haiku | Sonnet | Sonnet | Claude Code's default |
+| Approved work may start subagents | no | yes | no | yes |
+| Approved work loads your MCP servers | no | yes | no | yes |
+| Fresh conversation past | 60k tokens | 100k | 60k | 200k |
+| Messages to colleagues per person per 10 min | 3 | 6 | 4 | 12 |
+| Pitch after this long with nothing to do | 30 min | 5 min | 15 min | 2 min |
+| Look for ideas with | Haiku | Haiku | Haiku | their own model |
+| Pacer | pause before a limit | pause before a limit | spread evenly | pause before a limit |
+
+On **Pro** conversations are shorter, there are fewer messages, Normal has no subagents and 24/7
+works lean. On **Max 20x** Normal keeps longer conversations and 24/7 runs at full effort with
+everything on. With an **API key** there are no usage windows, so the pacer is off.
+
+**The pacer** watches your plan's usage windows (5-hour, weekly, and weekly per model):
+
+- *Pause before a limit*: at 85% of the 5-hour window (90% of a weekly one) nobody starts looking
+  for ideas; at 92% (96%) whoever is working goes on hold, keeping their job and conversation, and
+  they all get back to work by themselves when the window resets.
+- *Spread evenly (24/7)*: the usage is spread over each window, so halfway through the week about
+  half of it is used. Ahead of that line the office slows down (nobody looks for ideas), well ahead
+  of it whoever is working goes on hold until the line catches up. The work never stops for hours
+  at a hard limit; on Pro that means one agent working in short stretches around the clock.
+
+Reopening someone the pacer held lets them carry on through that pause. The usage panel says
+what the pacer is doing and until when.
 
 Changes apply the next time each agent starts working on something.
 
