@@ -172,7 +172,13 @@ interface LastJob { idea: Idea; cwd: string; mode: string; session: { id: string
 interface TeamState extends Team {
   /** The job: where it lives and the manager's branch the workers start from. */
   job: { idea: Idea; path: string; branch: string | null; inPlace: boolean } | null;
+  /** Workers' reports waiting to go to the manager together (see report). */
+  reports?: string[];
+  reportTimer?: number;
 }
+
+/** How long a worker's report waits for others that are about to come in, so the manager reads them in one go. */
+const REPORT_BATCH_MS = 60_000;
 
 /** Characters change place at most this often, so a burst of tool calls doesn't make them run laps. */
 const DWELL_MS = 4000;
@@ -319,8 +325,9 @@ const MANAGER_WORK_PROMPT = (name: string, workers: string[], branch: string | n
 How your team works:
 - Plan first, then hand each worker an independent piece by writing a block like this (one per assignment; you can assign more later):
 \`\`\`assign
-{"worker": "<name>", "task": "<what to build, which files, how to check it>"}
+{"worker": "<name>", "task": "<what to build, which files, how to check it>", "size": "<small | medium | large>"}
 \`\`\`
+  size decides how much thinking the piece gets: small (a contained change with an obvious approach) runs on a lighter model, large (real design work, or easy to get subtly wrong) gets full effort.
 - Each worker builds on their own branch started from yours and commits. Their summary comes back to you as a message naming their branch.
 - Review their work (git log, git diff), merge it into your branch (git merge <branch>), fix conflicts, and run the checks. You can build parts yourself too.
 - Only change files inside the project (reading anywhere on the PC is fine); ${COMMIT_RULES}; never switch branches.
@@ -442,16 +449,18 @@ export class RealCrew implements Crew {
   snapshot(): CrewSave {
     // pasted pictures stay out: they're big, and the job's words carry it
     const noPictures = (idea: Idea | null) => idea && { ...idea, pictures: undefined };
+    // workers' reports still waiting to be batched go into their manager's mail, for their next start
+    const waiting = new Map([...this.teams.values()].map((t) => [t.manager, t.reports ?? []]));
     return {
       staff: [...this.staff].map(([id, s]) => ({
         id, name: s.name, engine: s.engine, model: s.model, skills: s.skills, ideas: s.ideas, frugal: s.frugal, usage: s.usage, seen: [...s.seen],
         phase: s.pitched ? 'pitching' : s.phase,
         idea: noPictures(s.idea),
         work: s.workCwd ? { cwd: s.workCwd, mode: s.workMode } : null,
-        desk: s.desk, assignment: s.assignment, session: s.session, context: s.context, lastReport: s.lastReport, held: s.held, inbox: s.inbox, mail: s.mail, orders: s.orders, last: s.last,
+        desk: s.desk, assignment: s.assignment, session: s.session, context: s.context, lastReport: s.lastReport, held: s.held, inbox: s.inbox, mail: [...s.mail, ...(waiting.get(id) ?? [])], orders: s.orders, last: s.last,
         parcels: s.parcels, parcel: s.parcel,
       })),
-      teams: [...this.teams.values()].map(({ job, ...t }) => ({ ...t, job: job && { ...job, idea: noPictures(job.idea) } })),
+      teams: [...this.teams.values()].map(({ job, reports: _r, reportTimer: _t, ...t }) => ({ ...t, job: job && { ...job, idea: noPictures(job.idea) } })),
     };
   }
 
@@ -1654,7 +1663,7 @@ export class RealCrew implements Crew {
   }
 
   /** The manager handed a worker a task. */
-  private async assign(team: TeamState, workerId: string, task: string) {
+  private async assign(team: TeamState, workerId: string, task: string, size?: Idea['size']) {
     const w = this.staff.get(workerId)!;
     const job = team.job;
     if (!job) return;
@@ -1691,7 +1700,11 @@ export class RealCrew implements Crew {
       }
       w.session = null;
       w.resumeNext = false;
-      this.launch(workerId, { cwd: w.desk.cwd, model: w.model || this.defaultModel(w), system: this.workerSystem(w), prompt, mode: this.workMode(w.desk.mode) });
+      // the piece's size, not the whole job's, decides the worker's model and effort
+      const fit = this.fitFor(w, { ...job.idea, size });
+      w.lighter = fit.lighter;
+      if (fit.note) this.note(workerId, fit.note);
+      this.launch(workerId, { cwd: w.desk.cwd, model: fit.model ?? (w.model || this.defaultModel(w)), system: this.workerSystem(w) + (fit.lighter ? SMALL_JOB : ''), prompt, mode: this.workMode(w.desk.mode), ...(fit.effort !== undefined ? { effort: fit.effort } : {}) });
     } catch (e) {
       this.note(workerId, `Couldn't set up: ${(e as Error).message}`);
       this.send(team.manager, `${w.name} couldn't start their task: ${(e as Error).message}`);
@@ -1946,6 +1959,28 @@ export class RealCrew implements Crew {
     return 'team';
   }
 
+  /**
+   * A worker's report for the manager. Every report wakes the manager, who re-reads
+   * their whole conversation to read it; while other workers are still on a task,
+   * reports that come in within a minute of each other go over as one message.
+   */
+  private report(team: TeamState, from: string, report: string) {
+    (team.reports ??= []).push(report);
+    const othersBusy = team.workers.some((w) => w !== from && this.staff.get(w)?.assignment);
+    if (othersBusy && !team.reportTimer) team.reportTimer = window.setTimeout(() => this.flushReports(team), REPORT_BATCH_MS);
+    else if (!othersBusy) this.flushReports(team);
+  }
+
+  private flushReports(team: TeamState) {
+    window.clearTimeout(team.reportTimer);
+    team.reportTimer = undefined;
+    const reports = (team.reports ?? []).splice(0);
+    if (!reports.length || !this.teams.has(team.id)) return;
+    const manager = this.staff.get(team.manager);
+    if (manager?.held) manager.inbox.push(...reports);
+    else this.send(team.manager, reports.join('\n\n'));
+  }
+
   /** A small job that wasn't: a fresh conversation on their usual model and effort, told what the lighter one left behind. */
   private upgradeJob(agentId: string, s: Staff, idea: Idea, cfg: StartConfig) {
     s.lighter = false;
@@ -1955,7 +1990,8 @@ export class RealCrew implements Crew {
     s.resumeNext = false;
     this.note(agentId, 'The job was bigger than it looked; starting it again on the full model');
     const { effort: _effort, model: _model, ...rest } = cfg;
-    this.launch(agentId, { ...rest, model: s.model || undefined, system: rest.system.replace(SMALL_JOB, ''), prompt: content(`${jobBrief(idea)}\n\n(A lighter model started on this and found it bigger than it looked. Check git status and git log for anything it left, then do the job properly.)`, idea.pictures) });
+    const prompt = s.role === 'worker' ? rest.prompt : content(jobBrief(idea), idea.pictures);
+    this.launch(agentId, { ...rest, model: s.model || this.defaultModel(s), system: rest.system.replace(SMALL_JOB, ''), prompt: withText(prompt, '(A lighter model started on this and found it bigger than it looked. Check git status and git log for anything it left, then do it properly.)') });
   }
 
   private onTurnEnd(agentId: string, s: Staff, msg: Extract<Msg, { kind: 'result' }>) {
@@ -2018,7 +2054,7 @@ export class RealCrew implements Crew {
       const manager = this.staff.get(team.manager);
       if (manager) manager.stalled = false;
       if (manager?.held) manager.inbox.push(report);
-      else this.send(team.manager, report);
+      else this.report(team, agentId, report);
       this.note(team.manager, `${s.name} reported back`, { k: 'user', from: s.name, text: msg.text || `Finished "${short(done, 200)}"` });
       this.note(agentId, `Reported to ${this.nameOf(team.manager)}`);
       this.standby(agentId);
@@ -2079,9 +2115,10 @@ export class RealCrew implements Crew {
   private parseAssignments(team: TeamState, text: string) {
     for (const m of text.matchAll(ASSIGN)) {
       try {
-        const raw = JSON.parse(m[1]) as { worker?: string; task?: string };
+        const raw = JSON.parse(m[1]) as { worker?: string; task?: string; size?: string };
         const worker = team.workers.find((w) => this.nameOf(w).toLowerCase() === String(raw.worker ?? '').trim().toLowerCase());
-        if (worker && raw.task) void this.assign(team, worker, raw.task);
+        const size = raw.size === 'small' || raw.size === 'medium' || raw.size === 'large' ? raw.size : undefined;
+        if (worker && raw.task) void this.assign(team, worker, raw.task, size);
         else this.send(team.manager, `Couldn't hand that out: "${raw.worker}" isn't on your team (${team.workers.map((w) => this.nameOf(w)).join(', ')}).`);
       } catch {
         this.send(team.manager, 'One of your assign blocks was not valid JSON. Please write it again.');
