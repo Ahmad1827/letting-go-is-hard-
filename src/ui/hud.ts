@@ -214,12 +214,13 @@ function resetsAt(unix: number) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
 }
 
-function meter(fraction: number) {
+/** A bar for how much of a limit is used (green to red), or with `share` a plain bar for a part of the whole. */
+function meter(fraction: number, share = false) {
   const bar = el('span', 'meter');
   const fill = el('span');
   const pct = Math.max(0, Math.min(1, fraction));
   fill.style.width = `${pct * 100}%`;
-  fill.style.background = pct < 0.6 ? '#2e9d4a' : pct < 0.85 ? '#d8a020' : '#d32f2f';
+  fill.style.background = share ? '#4a7fd0' : pct < 0.6 ? '#2e9d4a' : pct < 0.85 ? '#d8a020' : '#d32f2f';
   bar.append(fill);
   return bar;
 }
@@ -333,7 +334,7 @@ function initUsage() {
         Object.entries(map).sort(([, a], [, b]) => b - a).forEach(([k, n]) => {
           const tr = el('tr');
           const bar = el('td');
-          bar.append(meter(n / total));
+          bar.append(meter(n / total, true));
           tr.append(el('td', undefined, label(k)), bar, el('td', undefined, `${Math.round((n / total) * 100)}%`), el('td', 'hint', tokens(n)));
           table.append(tr);
         });
