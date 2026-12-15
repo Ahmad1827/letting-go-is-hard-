@@ -18,7 +18,7 @@ type Msg =
   | { kind: 'assistant'; model: string; parts: ({ type: 'text'; text: string } | { type: 'tool'; id: string; name: string; input: Record<string, unknown> })[] }
   | { kind: 'results'; results: { id: string; error: boolean; text: string }[] }
   | { kind: 'permission'; requestId: string; tool: string; input: Record<string, unknown>; description: string }
-  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean }
+  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; resetsAt?: number }
   | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow> }
   | { kind: 'note'; text: string }
   /** Text as it's being written, a few pieces at a time; the whole message follows as 'assistant'. */
@@ -176,6 +176,9 @@ interface TeamState extends Team {
   reports?: string[];
   reportTimer?: number;
 }
+
+/** Who is on hold for the plan's limit, and when it resets: { ids, reset (ms) }. */
+const LIMIT_KEY = 'lgih.limitHold';
 
 /** How long a worker's report waits for others that are about to come in, so the manager reads them in one go. */
 const REPORT_BATCH_MS = 60_000;
@@ -424,6 +427,11 @@ export class RealCrew implements Crew {
   private staff = new Map<string, Staff>();
   /** Put on hold because Claude Code was signed out: back to work once it's signed in again. */
   private heldForLogin = new Set<string>();
+  /** Put on hold because the plan's limit was reached: back to work when it resets. */
+  private heldForLimit = new Set<string>();
+  private limitTimer?: number;
+  /** The plan's usage windows as last reported. */
+  private windows: Record<string, UsageWindow> = {};
   private teams = new Map<string, TeamState>();
   private line: string[] = [];
 
@@ -483,6 +491,16 @@ export class RealCrew implements Crew {
     this.pushTeams();
     this.pushParcels();
     // back to work once settings and projects are in; everyone at once would be a stampede of Claude Code start-ups
+    // held for the plan's limit when the app closed: still back to work when it resets
+    try {
+      const held = JSON.parse(localStorage.getItem(LIMIT_KEY) ?? 'null') as { ids: string[]; reset: number } | null;
+      if (held?.ids.length) {
+        held.ids.forEach((id) => this.staff.has(id) && this.heldForLimit.add(id));
+        this.waitForReset(held.reset);
+      }
+    } catch {
+      // nothing remembered
+    }
     void Promise.resolve(ready).then(() =>
       save.staff.forEach((p, i) =>
         window.setTimeout(() => {
@@ -560,6 +578,56 @@ export class RealCrew implements Crew {
       }
   }
 
+  /**
+   * The plan's limit is reached: every call fails until it resets. Rather than
+   * each agent getting the error and stopping for good, the office goes on hold
+   * (keeping every job and conversation) and gets back to work by itself when the
+   * limit resets: when Claude Code said, or the full window's reset, or else in half an hour.
+   */
+  private limitHit(agentId: string, resetsAt?: number) {
+    const full = Object.values(this.windows).filter((w) => w.utilization >= 0.98 && w.resetsAt * 1000 > Date.now());
+    const reset = resetsAt ? resetsAt * 1000 : full.length ? Math.max(...full.map((w) => w.resetsAt * 1000)) : Date.now() + 30 * 60_000;
+    const at = new Date(reset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    this.note(agentId, `Hit the plan's usage limit (resets about ${at})`);
+    for (const [id, s] of this.staff)
+      if (s.phase !== 'home' && !s.held) {
+        this.hold(id, `The plan's usage limit is reached: {name} is on hold until it resets (about ${at})`);
+        this.heldForLimit.add(id);
+      }
+    this.waitForReset(reset);
+  }
+
+  /** Bring them back once the limit resets (remembered, so closing the app in the meantime doesn't strand them). */
+  private waitForReset(reset: number) {
+    try {
+      localStorage.setItem(LIMIT_KEY, JSON.stringify({ ids: [...this.heldForLimit], reset }));
+    } catch {
+      // not remembered: they stay on hold after a restart until reopened
+    }
+    window.clearTimeout(this.limitTimer);
+    // a minute's slack, so the window has really reset
+    this.limitTimer = window.setTimeout(() => this.limitReset(), Math.max(60_000, reset - Date.now() + 60_000));
+  }
+
+  /** The limit has reset: whoever was held for it goes back to work, a little apart (anyone the owner held stays held). */
+  private limitReset() {
+    const ids = [...this.heldForLimit];
+    this.heldForLimit.clear();
+    try {
+      localStorage.removeItem(LIMIT_KEY);
+    } catch {
+      // nothing to forget
+    }
+    ids.forEach((id, i) =>
+      window.setTimeout(() => {
+        const s = this.staff.get(id);
+        if (!s?.held) return;
+        this.note(id, `The usage limit has reset: ${s.name} is back to work`);
+        this.unhold(id);
+      }, i * 1500),
+    );
+  }
+
   /** Signed in again: whoever was put on hold for it goes back to what they were doing (anyone the owner held stays held). */
   private signedIn() {
     const ids = [...this.heldForLogin];
@@ -585,6 +653,7 @@ export class RealCrew implements Crew {
     }
     if (!s?.held) return;
     this.heldForLogin.delete(agentId);
+    this.heldForLimit.delete(agentId);
     const phase = s.held;
     s.held = null;
     s.resumeNext = !!s.session;
@@ -1895,11 +1964,13 @@ export class RealCrew implements Crew {
         this.note(agentId, msg.text);
         break;
       case 'limits':
+        this.windows = msg.windows;
         this.hooks.limits({ status: msg.status, windows: msg.windows, at: Date.now() });
         break;
       case 'result':
         s.turnTokens = 0;
         if (msg.signedOut) return this.signedOut(agentId);
+        if (msg.limited) return this.limitHit(agentId, msg.resetsAt);
         if (s.retry) break; // a resume that never got going; its exit starts a fresh one
         s.usage.tokens += msg.tokens;
         this.hooks.spent(this.spendKind(s, msg.text), s.lastModel || s.model || '', msg.tokens);

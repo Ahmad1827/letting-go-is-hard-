@@ -173,6 +173,10 @@ function turnTally() {
 }
 
 /** What Claude Code says when its login has run out or is missing: nothing works until the owner signs in again. */
+/** Claude Code's words when the plan's limit is reached ("5-hour limit reached ∙ resets 3pm", "You've hit your limit", "usage limit reached|<time>"). */
+const LIMIT_HIT = /\b(?:usage|session|weekly|5-hour|opus|sonnet|fable)?\s*limit (?:reached|exceeded)\b|\bhit your (?:\w+ )?limit\b/i;
+/** A "successful" reply that is nothing but the notice. */
+const LIMIT_NOTICE = /^(?:claude ai usage limit reached|[\w\s-]{0,20}limit reached\s*(?:[∙·•|]|$)|you'?ve hit your (?:\w+ )?limit)/i;
 const SIGNED_OUT = /failed to authenticate|claude auth login|please run \/login|oauth token (has )?expired|not logged in|invalid api key/i;
 
 /** Keep only what the office needs from each stream-json event. */
@@ -209,7 +213,10 @@ function slim(m) {
     // flagged as an error, or the bare error as the whole reply (it can come back as a "successful" turn)
     const said = m.result ?? '';
     const signedOut = (!!m.is_error || m.subtype !== 'success' || /^failed to authenticate/i.test(said.trim())) && SIGNED_OUT.test(said);
-    return { kind: 'result', ok: m.subtype === 'success', text: m.result ?? '', cost: m.total_cost_usd ?? 0, tokens, signedOut };
+    // the plan's limit: an error, or a short reply that is only the notice; it may carry the reset time
+    const limited = LIMIT_HIT.test(said) && (!!m.is_error || m.subtype !== 'success' || LIMIT_NOTICE.test(said.trim()));
+    const resetsAt = limited ? Number(/\|(\d{10})\b/.exec(said)?.[1]) || undefined : undefined;
+    return { kind: 'result', ok: m.subtype === 'success' && !limited, text: m.result ?? '', cost: m.total_cost_usd ?? 0, tokens, signedOut, limited, resetsAt };
   }
   // the plan's usage windows (5-hour, weekly), as fractions of the limit
   if (m.type === 'rate_limit_event') return { kind: 'limits', status: m.rate_limit_info?.status, windows: m.rate_limit_info?.unifiedWindows ?? {} };
