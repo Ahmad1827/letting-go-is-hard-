@@ -52,7 +52,7 @@ const PLAN_TWEAKS: Record<Plan, Partial<Record<Style, Partial<PaceKnobs>>>> = {
   // little to spend: shorter conversations, fewer messages, no subagents
   pro: {
     normal: { contextCap: 80_000, tellLimit: 4, subagents: false },
-    nonstop: { contextCap: 50_000, tellLimit: 3, leanAll: true, pitchAfterMin: 30 },
+    nonstop: { contextCap: 50_000, tellLimit: 3, pitchAfterMin: 30 },
     full: { contextCap: 150_000, tellLimit: 8 },
   },
   max5: {},

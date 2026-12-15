@@ -33,7 +33,7 @@ type Msg =
 type Content = string | ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } })[];
 
 /** `lean`: only looking around for an idea, so no MCP servers, subagents or web, and the short brief. */
-interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
+interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** A large job: no lowering the effort for a lean pace. */ fullEffort?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
 
 interface WorkRequest { project: string; projectPath: string | null; branch: string; isNew: boolean; base?: string; inPlace?: boolean }
 interface WorkPlace { cwd: string; path: string; mode: string; branch?: string; note: string }
@@ -1568,9 +1568,10 @@ export class RealCrew implements Crew {
    * model's full effort whatever the pace says, and a medium one the pace's usual.
    * A model picked for them always wins. `effort` undefined keeps the pace's own.
    */
-  private fitFor(s: Staff, idea: Idea): { model?: string; effort?: string; lighter: boolean; note?: string } {
+  private fitFor(s: Staff, idea: Idea): { model?: string; effort?: string; full?: boolean; lighter: boolean; note?: string } {
     if (!this.settings.routing || !idea.size) return { lighter: false };
-    if (idea.size === 'large') return this.settings.leanAll || s.frugal ? { lighter: false } : { effort: '', lighter: false, note: 'A large job: full effort' };
+    // only being told to save usage themselves holds a large job back; a lean pace doesn't
+    if (idea.size === 'large') return s.frugal ? { lighter: false } : { effort: '', full: true, lighter: false, note: 'A large job: full effort' };
     if (idea.size === 'small' && !s.model) {
       const light = this.settings.pitchModel || 'claude-haiku-5-5';
       if (engineIn(this.settings, s.engine).models.some((x) => x.id === light)) return { model: light, effort: 'medium', lighter: true, note: 'A small job: on the lighter model' };
@@ -1698,7 +1699,7 @@ export class RealCrew implements Crew {
       const fit = this.fitFor(s, idea);
       s.lighter = fit.lighter;
       if (fit.note) this.note(agentId, fit.note);
-      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort } : {}) });
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -1724,7 +1725,7 @@ export class RealCrew implements Crew {
       s.workMode = place.mode;
       // leading a team is never handed to the lighter model; a large job gets the lead's full thinking
       const fit = this.fitFor(s, idea);
-      this.launch(team.manager, { cwd: place.cwd, model: s.model || undefined, system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined && !fit.lighter ? { effort: fit.effort } : {}) });
+      this.launch(team.manager, { cwd: place.cwd, model: s.model || undefined, system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined && !fit.lighter ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       team.job = null;
       this.setupFailed(team.manager, idea, `Couldn't set up the team's work: ${(e as Error).message}`);
@@ -1773,7 +1774,7 @@ export class RealCrew implements Crew {
       const fit = this.fitFor(w, { ...job.idea, size });
       w.lighter = fit.lighter;
       if (fit.note) this.note(workerId, fit.note);
-      this.launch(workerId, { cwd: w.desk.cwd, model: fit.model ?? (w.model || this.defaultModel(w)), system: this.workerSystem(w) + (fit.lighter ? SMALL_JOB : ''), prompt, mode: this.workMode(w.desk.mode), ...(fit.effort !== undefined ? { effort: fit.effort } : {}) });
+      this.launch(workerId, { cwd: w.desk.cwd, model: fit.model ?? (w.model || this.defaultModel(w)), system: this.workerSystem(w) + (fit.lighter ? SMALL_JOB : ''), prompt, mode: this.workMode(w.desk.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.note(workerId, `Couldn't set up: ${(e as Error).message}`);
       this.send(team.manager, `${w.name} couldn't start their task: ${(e as Error).message}`);
@@ -1839,7 +1840,8 @@ export class RealCrew implements Crew {
     const system = lean ? `${base}\n\n${FRUGAL}` : base;
     // no effort given means real work: the pace's work effort, or the model's own
     const want = 'effort' in cfg ? cfg.effort : this.settings.workEffort || undefined;
-    const effort = lean ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
+    // a large job keeps its full effort even when everyone works lean
+    const effort = lean && !cfg.fullEffort ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
     // MCP servers and subagents cost usage on every step: only when the pace allows them (a job with links to read always gets MCP)
     const links = !!(s.idea?.handoff?.links.length || s.parcel?.links.length);
     const noMcp = !cfg.lean && this.settings.workMcp === false && !links;

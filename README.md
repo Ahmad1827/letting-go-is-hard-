@@ -52,8 +52,7 @@ The styles, as they are on Max 5x:
 | Look for ideas with | Haiku | Haiku | Haiku | their own model |
 | Pacer | pause before a limit | pause before a limit | spread evenly | pause before a limit |
 
-On **Pro** conversations are shorter, there are fewer messages, Normal has no subagents and 24/7
-works lean. On **Max 20x** Normal keeps longer conversations and 24/7 runs at full effort with
+On **Pro** conversations are shorter, there are fewer messages and Normal has no subagents. On **Max 20x** Normal keeps longer conversations and 24/7 runs at full effort with
 everything on. With an **API key** there are no usage windows, so the pacer is off.
 
 **The pacer** watches your plan's usage windows (5-hour, weekly, and weekly per model):
@@ -78,7 +77,8 @@ and by model.
 **Matching the model and effort to the job**: every pitch says whether the job is small, medium
 or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
 effort; if it turns out bigger, the agent says so and the job starts again on their usual model.
-A large job gets full effort even when the pace is set lower. A model you picked for someone
+A large job gets full effort even when the pace is set lower or everyone works lean (only telling
+that agent to save usage holds it back). A model you picked for someone
 always wins, and team leads are never moved to the lighter model.
 
 Changes apply the next time each agent starts working on something.
