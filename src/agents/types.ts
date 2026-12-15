@@ -64,6 +64,8 @@ export interface Idea {
   title: string;
   summary: string;
   steps: string[];
+  /** How big the job is, as whoever pitched it judged it: it decides the model and effort when matching is on. */
+  size?: 'small' | 'medium' | 'large';
   /** The git branch the work will happen on. */
   branch: string;
   /** Set when a team manager pitches for the whole team. */
@@ -191,6 +193,8 @@ export interface Settings {
   subagents: boolean;
   /** Approved work loads your MCP servers; off, only a job that needs one (a hand-off with links) gets them. */
   workMcp: boolean;
+  /** Match the model and effort to the size of the job: small jobs on the lighter model, large ones at full effort. */
+  routing: boolean;
   /** Watching the plan's usage windows: off, pause just before a limit, or spread usage evenly (see pacer.ts). */
   pacer: 'off' | 'guard' | 'steady';
 }

@@ -112,6 +112,8 @@ interface Staff {
   context: number;
   /** What to start a fresh conversation from when the old one is too big to pick up (their last summary). */
   handoff: string | null;
+  /** On the lighter model because their job was judged small (see fitFor). */
+  lighter?: boolean;
   /** Asked for a handover note before their conversation is swapped for a fresh one: turns ended waiting for it. */
   handover: number;
   /** Messages that came in during a handover, sent once the fresh conversation is up. */
@@ -191,8 +193,13 @@ ${jobBrief(idea)}
 Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new in a different project, don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
 
 const PITCH_FORMAT = `\`\`\`pitch
-{"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"]}
-\`\`\``;
+{"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"], "size": "<small | medium | large>"}
+\`\`\`
+size: small is a contained change to a few files with an obvious approach; large needs real design work, touches many parts or is easy to get subtly wrong; medium is everything else. Be honest: it decides how much thinking the job gets.`;
+
+/** A job judged small runs on the lighter model; it says so if that was wrong, and is started again on the full one. */
+const TOO_BIG = /^\s*TOO BIG\s*$/m;
+const SMALL_JOB = `\n\nThis job was judged small, so you're on a lighter model. If it turns out to need real design work or changes across many parts, stop before doing it half-right: leave nothing half-done that would confuse the next person, and end your reply with a line that says only: TOO BIG`;
 
 const COMMIT_RULES = `commit with clear messages using the repository's configured git user, and never add Co-Authored-By lines or mention Claude or AI in commits; never push; commit only to your own branch: never merge into, reset, fast-forward or otherwise update any other branch (main and master included) or touch the project's own checkout, since ${OWNER} reviews and merges your branch`;
 
@@ -1415,6 +1422,22 @@ export class RealCrew implements Crew {
     return `\n\nThe projects, already summed up for you:\n${rows.join('\n')}`;
   }
 
+  /**
+   * Thinking to match the job (Settings → Pace, "match the model and effort to the job"):
+   * a small job goes to the lighter model at medium effort, a large one gets the
+   * model's full effort whatever the pace says, and a medium one the pace's usual.
+   * A model picked for them always wins. `effort` undefined keeps the pace's own.
+   */
+  private fitFor(s: Staff, idea: Idea): { model?: string; effort?: string; lighter: boolean; note?: string } {
+    if (!this.settings.routing || !idea.size) return { lighter: false };
+    if (idea.size === 'large') return this.settings.leanAll || s.frugal ? { lighter: false } : { effort: '', lighter: false, note: 'A large job: full effort' };
+    if (idea.size === 'small' && !s.model) {
+      const light = this.settings.pitchModel || 'claude-haiku-5-5';
+      if (engineIn(this.settings, s.engine).models.some((x) => x.id === light)) return { model: light, effort: 'medium', lighter: true, note: 'A small job: on the lighter model' };
+    }
+    return { lighter: false };
+  }
+
   /** No model picked: workers get the lighter one from Settings (building a planned piece doesn't need the biggest model) when their engine has it, everyone else Claude Code's own. */
   private defaultModel(s: Staff) {
     const m = this.settings.workerModel;
@@ -1532,7 +1555,10 @@ export class RealCrew implements Crew {
       this.note(agentId, place.note);
       s.workCwd = place.cwd;
       s.workMode = place.mode;
-      this.launch(agentId, { cwd: place.cwd, model: s.model || undefined, system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode) });
+      const fit = this.fitFor(s, idea);
+      s.lighter = fit.lighter;
+      if (fit.note) this.note(agentId, fit.note);
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -1556,7 +1582,9 @@ export class RealCrew implements Crew {
       const workers = team.workers.map((w) => this.nameOf(w));
       s.workCwd = place.cwd;
       s.workMode = place.mode;
-      this.launch(team.manager, { cwd: place.cwd, model: s.model || undefined, system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode) });
+      // leading a team is never handed to the lighter model; a large job gets the lead's full thinking
+      const fit = this.fitFor(s, idea);
+      this.launch(team.manager, { cwd: place.cwd, model: s.model || undefined, system: MANAGER_WORK_PROMPT(s.name, workers, team.job.branch), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined && !fit.lighter ? { effort: fit.effort } : {}) });
     } catch (e) {
       team.job = null;
       this.setupFailed(team.manager, idea, `Couldn't set up the team's work: ${(e as Error).message}`);
@@ -1829,6 +1857,18 @@ export class RealCrew implements Crew {
     }
   }
 
+  /** A small job that wasn't: a fresh conversation on their usual model and effort, told what the lighter one left behind. */
+  private upgradeJob(agentId: string, s: Staff, idea: Idea, cfg: StartConfig) {
+    s.lighter = false;
+    this.stopProc(agentId);
+    s.alive = false;
+    s.session = null;
+    s.resumeNext = false;
+    this.note(agentId, 'The job was bigger than it looked; starting it again on the full model');
+    const { effort: _effort, model: _model, ...rest } = cfg;
+    this.launch(agentId, { ...rest, model: s.model || undefined, system: rest.system.replace(SMALL_JOB, ''), prompt: content(`${jobBrief(idea)}\n\n(A lighter model started on this and found it bigger than it looked. Check git status and git log for anything it left, then do the job properly.)`, idea.pictures) });
+  }
+
   private onTurnEnd(agentId: string, s: Staff, msg: Extract<Msg, { kind: 'result' }>) {
     // waiting to hear about a plugin: they pick up from there once it's decided
     if (s.permissions.some((p) => p.ask?.kind === 'install')) return;
@@ -1871,6 +1911,8 @@ export class RealCrew implements Crew {
     if (s.phase === 'standby' && s.role === 'worker') return this.standby(agentId);
     if (s.phase !== 'work') return;
     if (!msg.ok) return this.emitNow(agentId, 'idle', 'Stopped. Message them to continue.');
+    // the lighter model found the job bigger than it looked: start it again on the full one
+    if (s.lighter && TOO_BIG.test(msg.text) && s.idea && s.lastCfg) return this.upgradeJob(agentId, s, s.idea, s.lastCfg);
     if (s.followUp && s.role !== 'worker') {
       if (team && s.role === 'manager' && team.job) {
         // handed out more of it: carry on as a team job until it's merged again
@@ -1921,7 +1963,7 @@ export class RealCrew implements Crew {
     const m = PITCH.exec(text);
     if (!m) return null;
     try {
-      const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[]; untouched?: string[]; decisions?: string[] };
+      const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[]; size?: string; untouched?: string[]; decisions?: string[] };
       if (!raw.project || !raw.title) return null;
       const known = this.projects.find((p) => p.name === raw.project);
       const team = this.teamOf(s);
@@ -1931,6 +1973,7 @@ export class RealCrew implements Crew {
         title: raw.title,
         summary: raw.summary ?? '',
         steps: Array.isArray(raw.steps) ? raw.steps.map(String) : [],
+        ...(raw.size === 'small' || raw.size === 'medium' || raw.size === 'large' ? { size: raw.size } : {}),
         branch: branchFor(s.name, raw.title),
         team: team?.name,
         ...(s.parcel ? {

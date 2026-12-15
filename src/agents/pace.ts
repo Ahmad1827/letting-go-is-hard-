@@ -21,7 +21,7 @@ export type Effort = '' | 'high' | 'medium' | 'low';
  */
 export type PacerMode = 'off' | 'guard' | 'steady';
 
-export type PaceKnobs = Pick<Settings, 'workEffort' | 'quickEffort' | 'contextCap' | 'tellLimit' | 'workerModel' | 'leanAll' | 'pitchAfterMin' | 'pitchModel' | 'subagents' | 'workMcp' | 'pacer'>;
+export type PaceKnobs = Pick<Settings, 'workEffort' | 'quickEffort' | 'contextCap' | 'tellLimit' | 'workerModel' | 'leanAll' | 'pitchAfterMin' | 'pitchModel' | 'subagents' | 'workMcp' | 'routing' | 'pacer'>;
 
 export const PLANS: Record<Plan, { label: string; hint: string }> = {
   pro: { label: 'Pro', hint: 'The smallest plan: one or two agents at a time, Sonnet for real work, Haiku for the rest.' },
@@ -42,10 +42,10 @@ const HAIKU = 'claude-haiku-5-5';
 
 /** Each style as it suits a Max 5x plan; PLAN_TWEAKS adjusts it for the others. */
 const BASE: Record<Style, PaceKnobs> = {
-  minimize: { workEffort: 'medium', quickEffort: 'low', contextCap: 60_000, tellLimit: 3, workerModel: HAIKU, leanAll: true, pitchAfterMin: 30, pitchModel: HAIKU, subagents: false, workMcp: false, pacer: 'guard' },
-  normal: { workEffort: '', quickEffort: 'medium', contextCap: 100_000, tellLimit: 6, workerModel: SONNET, leanAll: false, pitchAfterMin: 5, pitchModel: HAIKU, subagents: true, workMcp: true, pacer: 'guard' },
-  nonstop: { workEffort: 'medium', quickEffort: 'low', contextCap: 60_000, tellLimit: 4, workerModel: SONNET, leanAll: false, pitchAfterMin: 15, pitchModel: HAIKU, subagents: false, workMcp: false, pacer: 'steady' },
-  full: { workEffort: '', quickEffort: '', contextCap: 200_000, tellLimit: 12, workerModel: '', leanAll: false, pitchAfterMin: 2, pitchModel: '', subagents: true, workMcp: true, pacer: 'guard' },
+  minimize: { workEffort: 'medium', quickEffort: 'low', contextCap: 60_000, tellLimit: 3, workerModel: HAIKU, leanAll: true, pitchAfterMin: 30, pitchModel: HAIKU, subagents: false, workMcp: false, routing: true, pacer: 'guard' },
+  normal: { workEffort: '', quickEffort: 'medium', contextCap: 100_000, tellLimit: 6, workerModel: SONNET, leanAll: false, pitchAfterMin: 5, pitchModel: HAIKU, subagents: true, workMcp: true, routing: true, pacer: 'guard' },
+  nonstop: { workEffort: 'medium', quickEffort: 'low', contextCap: 60_000, tellLimit: 4, workerModel: SONNET, leanAll: false, pitchAfterMin: 15, pitchModel: HAIKU, subagents: false, workMcp: false, routing: true, pacer: 'steady' },
+  full: { workEffort: '', quickEffort: '', contextCap: 200_000, tellLimit: 12, workerModel: '', leanAll: false, pitchAfterMin: 2, pitchModel: '', subagents: true, workMcp: true, routing: false, pacer: 'guard' },
 };
 
 const PLAN_TWEAKS: Record<Plan, Partial<Record<Style, Partial<PaceKnobs>>>> = {

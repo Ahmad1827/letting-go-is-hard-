@@ -257,7 +257,7 @@ function initSettings() {
         draft.leanAll = lean.checked;
         changed();
       };
-      const check = (key: 'subagents' | 'workMcp') => {
+      const check = (key: 'subagents' | 'workMcp' | 'routing') => {
         const c = el('input');
         c.type = 'checkbox';
         c.checked = draft[key] !== false;
@@ -275,6 +275,7 @@ function initSettings() {
         row('Approved work thinks at ', select('workEffort', EFFORTS), ' effort'),
         row('Answers, replies and looking for ideas think at ', select('quickEffort', EFFORTS), ' effort'),
         row(lean, 'Everyone works lean: reads only what they need, no subagents, short messages (and one effort level lower)'),
+        row(check('routing'), 'Match the model and effort to the job: small jobs on the lighter model (back to the full one if they turn out bigger), large ones at full effort'),
         row(check('subagents'), 'Approved work may start subagents (each one is a whole new conversation)'),
         row(check('workMcp'), 'Approved work loads your MCP servers (their instructions and tools go with every step; a hand-off with links always gets them)'),
         row('Workers with no model picked use ', pickModel('workerModel', 'Claude Code default')),

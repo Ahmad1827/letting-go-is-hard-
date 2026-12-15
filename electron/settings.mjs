@@ -53,6 +53,7 @@ const DEFAULTS = {
   leanAll: false,
   subagents: true,
   workMcp: true,
+  routing: true,
   pacer: 'guard',
 };
 
