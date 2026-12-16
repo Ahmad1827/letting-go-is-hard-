@@ -1,7 +1,7 @@
 import { bus } from '../bus';
 import type { Limits } from './crew';
 import type { PacerMode } from './pace';
-import { poolOfEngine, usd, type Pool, type SpendStatus } from './pools';
+import { plansIn, poolName, poolOfEngine, usd, type Pool, type SpendStatus } from './pools';
 import type { Settings } from './types';
 import type { AgentView } from '../ui/hud';
 
@@ -13,7 +13,7 @@ import type { AgentView } from '../ui/hud';
  * - the Claude plan's usage windows (5-hour, weekly, weekly per model), for
  *   agents on the plan; a ChatGPT plan's windows, for agents on Codex on it;
  *   a Google account's quota window (weekly on Plus and up), for agents on
- *   Antigravity on it;
+ *   Antigravity on it; each account on its own, when there's more than one;
  * - the spending cap (USD a day, a month), for agents on engines paid by the
  *   token: other providers, or Claude on an API key.
  *
@@ -33,7 +33,6 @@ export type PaceState = 'go' | 'slow' | 'stop';
 
 /** The pools the pacer watches; a model on this computer ('free') has nothing to watch. */
 export type Paced = Exclude<Pool, 'free'>;
-export const PACED: Paced[] = ['plan', 'chatgpt', 'google', 'metered'];
 
 export interface PaceReading {
   state: PaceState;
@@ -139,7 +138,8 @@ export function describePace(r: PaceReading, mode: PacerMode, pool: Paced = 'pla
   const pct = (x?: number) => `${Math.round((x ?? 0) * 100)}%`;
   const where = `${windowName(r.window!)} ${r.window!.startsWith('spend_') ? `at ${pct(r.used)} of the cap` : `usage ${pct(r.used)}`}${mode === 'steady' ? `, ${pct(r.allowed)} allowed by now` : ''}`;
   const when = r.until ? ` until about ${clock(r.until)}` : '';
-  const who = pool === 'metered' ? 'on engines paid by the token ' : pool === 'chatgpt' ? 'on the ChatGPT plan ' : pool === 'google' ? 'on the Google account ' : '';
+  // the Claude plan on this computer goes without saying
+  const who = pool === 'plan' ? '' : pool === 'metered' ? 'on engines paid by the token ' : `on the ${settings ? poolName(pool, settings) : pool} `;
   return r.state === 'slow' ? `Slowing down (${where}): nobody ${who}starts anything of their own${when}.` : `Paused (${where}): whoever was working ${who}is on hold${when}.`;
 }
 
@@ -147,13 +147,13 @@ export function describePace(r: PaceReading, mode: PacerMode, pool: Paced = 'pla
 
 let mode: PacerMode = 'guard';
 let settings: Settings | null = null;
-/** The plans' windows: Claude's, a ChatGPT plan's (from Codex), a Google account's (from Antigravity). */
-const limits: Record<'plan' | 'chatgpt' | 'google', Limits | null> = { plan: null, chatgpt: null, google: null };
+/** Each account's windows: Claude's, a ChatGPT plan's (from Codex), a Google account's (from Antigravity). */
+const limits = new Map<Pool, Limits>();
 let spend: SpendStatus | null = null;
 let staff: AgentView[] = [];
-const readings: Record<Paced, PaceReading> = { plan: { state: 'go' }, chatgpt: { state: 'go' }, google: { state: 'go' }, metered: { state: 'go' } };
+const readings: Partial<Record<Paced, PaceReading>> = {};
 /** Who the pacer put on hold, by pool, to bring back when that pool is go again. */
-let held: Record<Paced, string[]> = { plan: [], chatgpt: [], google: [], metered: [] };
+let held: Partial<Record<Paced, string[]>> = {};
 /** Reopened by the owner during this pause: left alone until it's over. */
 const overridden = new Set<string>();
 /** Set while the pacer itself holds or reopens someone, so that isn't taken for the owner's doing. */
@@ -179,54 +179,66 @@ const save = () => {
 const BUSY = new Set(['work', 'research', 'pitching', 'queued']);
 
 export const paceReadings = () => readings;
+/** What there is to pace: every plan an engine is on, and the spending. */
+const pacedPools = (): Paced[] => [...new Set<Pool>([...(settings ? plansIn(settings) : ['plan' as const]), 'metered'])].filter((p): p is Paced => p !== 'free');
+
+/** Everyone the pacer stopped for a pool goes back to work, a little apart. */
+function release(pool: Paced) {
+  const back = held[pool]?.splice(0) ?? [];
+  if (!back.length) return;
+  save();
+  back.forEach((id, i) =>
+    window.setTimeout(() => {
+      acting = true;
+      bus.emit('agent:hold', { id, on: false });
+      acting = false;
+    }, i * 1500),
+  );
+}
+export const readingOf = (pool: Paced): PaceReading => readings[pool] ?? { state: 'go' };
 export const pacerMode = () => mode;
 
 const poolOfView = (a: AgentView) => (settings ? poolOfEngine(settings, a.status.engine) : 'plan');
 
 function update() {
-  const next: Record<Paced, PaceReading> = {
-    plan: readPace(limits.plan, mode),
-    chatgpt: readPace(limits.chatgpt, mode),
-    google: readPace(limits.google, mode),
-    metered: readPace(spend ? { windows: spend.windows, at: spend.at } : null, mode),
-  };
-  for (const pool of PACED) {
-    const was = readings[pool].state;
-    readings[pool] = next[pool];
-    const now = next[pool].state;
+  const pools = pacedPools();
+  for (const pool of pools) {
+    const next = pool === 'metered' ? readPace(spend ? { windows: spend.windows, at: spend.at } : null, mode) : readPace(limits.get(pool) ?? null, mode);
+    const was = readingOf(pool).state;
+    readings[pool] = next;
+    const now = next.state;
+    const list = (held[pool] ??= []);
     if (now === 'stop' && was !== 'stop') {
       // the moment a pause starts: whoever is working on this pool goes on hold
-      const why = `Pacing ${pool === 'metered' ? 'spending' : pool === 'chatgpt' ? 'the ChatGPT plan' : pool === 'google' ? 'the Google account' : 'usage'}: {name} is on hold. ${describePace(next[pool], mode, pool)}`;
+      const why = `Pacing ${pool === 'metered' ? 'spending' : pool === 'plan' ? 'usage' : `the ${settings ? poolName(pool, settings) : pool}`}: {name} is on hold. ${describePace(next, mode, pool)}`;
       const ids = staff.filter((a) => a.real && !overridden.has(a.id) && BUSY.has(a.status.phase) && poolOfView(a) === pool).map((a) => a.id);
       acting = true;
       for (const id of ids) {
-        if (!held[pool].includes(id)) held[pool].push(id);
+        if (!list.includes(id)) list.push(id);
         // soft: whoever is mid-job finishes the step they're on and writes a handover note first
         bus.emit('agent:hold', { id, on: true, why, soft: true });
       }
       acting = false;
       save();
     }
-    if (now !== 'stop' && held[pool].length) {
-      // back on pace: everyone the pacer stopped goes back to work, a little apart
-      const back = held[pool].splice(0);
-      save();
-      back.forEach((id, i) =>
-        window.setTimeout(() => {
-          acting = true;
-          bus.emit('agent:hold', { id, on: false });
-          acting = false;
-        }, i * 1500),
-      );
-    }
+    // back on pace
+    if (now !== 'stop') release(pool);
   }
-  if (PACED.every((p) => readings[p].state === 'go')) overridden.clear();
-  bus.emit('pacer:slow', PACED.filter((p) => readings[p].state !== 'go'));
+  // an account no engine is on any more is forgotten: whoever was held for it works elsewhere now, and goes back to work
+  for (const pool of Object.keys(readings) as Paced[]) if (!pools.includes(pool)) delete readings[pool];
+  // (only once the settings are in: until then nothing says which accounts there are)
+  for (const pool of settings ? (Object.keys(held) as Paced[]) : [])
+    if (!pools.includes(pool)) {
+      release(pool);
+      delete held[pool];
+    }
+  if (pools.every((p) => readingOf(p).state === 'go')) overridden.clear();
+  bus.emit('pacer:slow', pools.filter((p) => readingOf(p).state !== 'go'));
   bus.emit('pacer', { ...readings }, mode);
 }
 
 bus.on('usage:limits', (l: Limits) => {
-  limits[l.pool ?? 'plan'] = l;
+  limits.set(l.pool ?? 'plan', l);
   update();
 });
 bus.on('spend', (s: SpendStatus) => {
@@ -242,9 +254,9 @@ bus.on('agents', (views: AgentView[]) => (staff = views));
 // reopened (or held) by the owner: a reopen of someone the pacer stopped lets them carry on through this pause
 bus.on('agent:hold', ({ id, on }: { id: string; on: boolean }) => {
   if (acting || on) return;
-  for (const pool of PACED) {
-    if (!held[pool].includes(id)) continue;
-    held[pool] = held[pool].filter((x) => x !== id);
+  for (const pool of Object.keys(held) as Paced[]) {
+    if (!held[pool]?.includes(id)) continue;
+    held[pool] = held[pool]!.filter((x) => x !== id);
     overridden.add(id);
     save();
   }

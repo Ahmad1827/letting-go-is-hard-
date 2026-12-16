@@ -2,7 +2,7 @@ import { bus } from '../bus';
 import { DEFAULT_SETTINGS, engineIn, type AgentUsage, type Limits } from '../agents/crew';
 import { nextTeamName } from '../agents/roles';
 import { describePace, spanName, windowName, type Paced, type PaceReading } from '../agents/pacer';
-import { poolOfEngine, usd, type SpendStatus } from '../agents/pools';
+import { isOtherAccount, planKind, plansIn, poolName, poolOfEngine, usd, type Pool, type SpendStatus } from '../agents/pools';
 import type { PacerMode } from '../agents/pace';
 import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Role, Settings, SkillInfo, Team, TermEntry } from '../agents/types';
 import { Lofi } from '../audio/lofi';
@@ -277,7 +277,8 @@ function initUsage() {
   const tray = byId('usage-meter');
   const body = byId('usage-body');
   const KEY = 'lgih.limits';
-  const live = (window as { office?: { usage?: { get(): Promise<Limits | { error: string }> } } }).office?.usage;
+  /** Each Claude plan the engines are on, live (the one on this computer, and any other account), by pool. */
+  const live = (window as { office?: { usage?: { get(): Promise<(Limits & { pool: Pool } | { pool: Pool; error: string })[]> } } }).office?.usage;
   let limits: Limits | null = null;
   /** Why the last live check didn't work, if it didn't. */
   let problem = '';
@@ -285,21 +286,24 @@ function initUsage() {
   let real = false;
   let staff: AgentView[] = [];
   /** What the pacer makes of the numbers (see pacer.ts), for the plan and for spending. */
-  let pace: { readings: Record<Paced, PaceReading>; mode: PacerMode } | null = null;
+  let pace: { readings: Partial<Record<Paced, PaceReading>>; mode: PacerMode } | null = null;
+  /** One pool's reading: go until the pacer says otherwise. */
+  const reading = (pool: Paced): PaceReading => pace?.readings[pool] ?? { state: 'go' };
   /** Money spent on engines paid by the token (see electron/spend.mjs). */
   let spend: SpendStatus | null = null;
-  /** A ChatGPT plan's windows, as Codex reports them. */
-  let chatgpt: Limits | null = null;
-  /** A Google account's quota windows, as Antigravity reports them. */
-  let google: Limits | null = null;
-  /** Someone works on Codex, Antigravity or Gemini CLI on its plan: its section is worth showing. */
-  const onPlan = (pool: 'chatgpt' | 'google') => settings.engines.some((e) => poolOfEngine(settings, e.id) === pool);
+  /**
+   * Every other plan's windows, by account: a ChatGPT plan's (from Codex), a
+   * Google account's (from Antigravity), another Claude account's.
+   */
+  const others = new Map<Pool, Limits>();
+  /** Why another Claude account's numbers couldn't be read, if they couldn't. */
+  const otherProblems = new Map<Pool, string>();
   /** Anyone working on an engine paid by the token, or a cap set: the spending section is worth showing. */
   const spendMatters = () =>
     !!spend && (spend.cap.day > 0 || spend.cap.month > 0 || spend.month > 0 || settings.engines.some((e) => poolOfEngine(settings, e.id) === 'metered'));
   const RANKS = { go: 0, slow: 1, stop: 2 } as const;
   /** The worse of the two readings, for the tab. */
-  const worst = () => (pace ? (Object.values(pace.readings).sort((a, b) => RANKS[b.state] - RANKS[a.state])[0] ?? { state: 'go' as const }) : null);
+  const worst = () => (pace ? ((Object.values(pace.readings) as PaceReading[]).sort((a, b) => RANKS[b.state] - RANKS[a.state])[0] ?? { state: 'go' as const }) : null);
   try {
     limits = JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
@@ -311,8 +315,8 @@ function initUsage() {
   const renderTray = () => {
     const [first] = windows();
     tray.replaceChildren(...(first ? [meter(first[1].utilization)] : []));
-    const paced = pace && pace.mode !== 'off' ? `\n${describePace(pace.readings.plan, pace.mode)}` : '';
-    const spent = spendMatters() ? `\nSpent today ${usd(spend!.today)}${spend!.cap.day ? ` of ${usd(spend!.cap.day)}` : ''}${pace && pace.mode !== 'off' && pace.readings.metered.state !== 'go' ? `. ${describePace(pace.readings.metered, pace.mode, 'metered')}` : ''}` : '';
+    const paced = pace && pace.mode !== 'off' ? `\n${describePace(reading('plan'), pace.mode)}` : '';
+    const spent = spendMatters() ? `\nSpent today ${usd(spend!.today)}${spend!.cap.day ? ` of ${usd(spend!.cap.day)}` : ''}${pace && pace.mode !== 'off' && reading('metered').state !== 'go' ? `. ${describePace(reading('metered'), pace.mode, 'metered')}` : ''}` : '';
     tray.title = `${first ? `${WINDOW_NAMES[first[0]] ?? spanName(first[0]) ?? first[0]}: ${Math.round(first[1].utilization * 100)}%` : ''}${paced}${spent}`.trim();
     // the pacer slowing down or pausing shows on the tab too
     tray.dataset.pace = pace && pace.mode !== 'off' ? worst()!.state : '';
@@ -337,49 +341,46 @@ function initUsage() {
     } else parts.push(el('p', 'hint', real ? 'No numbers yet.' : 'Simulated agents don’t use your plan.'));
     if (problem) parts.push(el('p', 'hint', problem));
     if (pace && real) {
-      const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : pace.readings.plan.state}`);
-      p.append(el('b', undefined, pace.mode === 'steady' ? 'Pacer (24/7): ' : 'Pacer: '), describePace(pace.readings.plan, pace.mode));
+      const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : reading('plan').state}`);
+      p.append(el('b', undefined, pace.mode === 'steady' ? 'Pacer (24/7): ' : 'Pacer: '), describePace(reading('plan'), pace.mode));
       parts.push(p, el('p', 'hint', 'Settings → Pace & usage picks how the pacer works.'));
     }
 
-    // a ChatGPT plan (Codex) and a Google account (Antigravity): each watched on its own
-    if (onPlan('chatgpt')) {
-      parts.push(el('b', undefined, 'Your ChatGPT plan (Codex)'));
-      const ws = Object.entries(chatgpt?.windows ?? {});
+    // every other plan an engine is on, each account on its own: a ChatGPT plan (Codex), a Google account (Antigravity), another Claude account
+    for (const pool of plansIn(settings).filter((p) => p !== 'plan')) {
+      const kind = planKind(pool)!;
+      const via = kind === 'chatgpt' ? ' (Codex)' : kind === 'google' ? ' (Antigravity)' : '';
+      // another account is named after the engines on it: "Another ChatGPT plan (Codex 2)"
+      parts.push(el('b', undefined, isOtherAccount(pool) ? `Another ${poolName(pool, settings)}` : `Your ${poolName(pool, settings)}${via}`));
+      const l = others.get(pool);
+      const ws = Object.entries(l?.windows ?? {});
       if (ws.length) {
         const table = el('table', 'usage-table');
         for (const [k, w] of ws) {
           const tr = el('tr');
           const bar = el('td');
           bar.append(meter(w.utilization));
-          tr.append(el('td', undefined, WINDOW_NAMES[k] ?? spanName(k) ?? k), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
+          tr.append(el('td', undefined, WINDOW_NAMES[k] ?? windowName(k)), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
           table.append(tr);
         }
         parts.push(table);
-      } else parts.push(el('p', 'hint', 'Numbers come in once someone works on Codex.'));
+        if (kind === 'google') parts.push(el('p', 'hint', 'The models in a group share it, used up in proportion to what the tokens cost.'));
+      } else
+        parts.push(
+          el(
+            'p',
+            'hint',
+            otherProblems.get(pool) ??
+              (kind === 'chatgpt'
+                ? 'Numbers come in once someone works on Codex.'
+                : kind === 'google'
+                  ? 'Numbers come in once someone works on Antigravity. (Gemini CLI doesn’t report them: if its quota runs out, whoever is on it is held until it starts over.)'
+                  : 'No numbers yet.'),
+          ),
+        );
       if (pace && real && pace.mode !== 'off') {
-        const p = el('p', `pace-line pace-${pace.readings.chatgpt.state}`);
-        p.append(el('b', undefined, 'Pacer: '), describePace(pace.readings.chatgpt, pace.mode, 'chatgpt'));
-        parts.push(p);
-      }
-    }
-    if (onPlan('google')) {
-      parts.push(el('b', undefined, 'Your Google account (Antigravity)'));
-      const ws = Object.entries(google?.windows ?? {});
-      if (ws.length) {
-        const table = el('table', 'usage-table');
-        for (const [k, w] of ws) {
-          const tr = el('tr');
-          const bar = el('td');
-          bar.append(meter(w.utilization));
-          tr.append(el('td', undefined, windowName(k)), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
-          table.append(tr);
-        }
-        parts.push(table, el('p', 'hint', 'The models in a group share it, used up in proportion to what the tokens cost.'));
-      } else parts.push(el('p', 'hint', 'Numbers come in once someone works on Antigravity. (Gemini CLI doesn’t report them: if its quota runs out, whoever is on it is held until it starts over.)'));
-      if (pace && real && pace.mode !== 'off') {
-        const p = el('p', `pace-line pace-${pace.readings.google.state}`);
-        p.append(el('b', undefined, 'Pacer: '), describePace(pace.readings.google, pace.mode, 'google'));
+        const p = el('p', `pace-line pace-${reading(pool as Paced).state}`);
+        p.append(el('b', undefined, 'Pacer: '), describePace(reading(pool as Paced), pace.mode, pool as Paced));
         parts.push(p);
       }
     }
@@ -417,8 +418,8 @@ function initUsage() {
       if (sp.unpriced.length)
         parts.push(el('p', 'hint error', `No price set for ${sp.unpriced.map((u) => u.model).join(', ')}: what they cost isn't counted, so the cap can't hold them back. Set it in Settings → engines.`));
       if (pace && real) {
-        const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : pace.readings.metered.state}`);
-        p.append(el('b', undefined, 'Spending: '), sp.cap.day || sp.cap.month ? describePace(pace.readings.metered, pace.mode, 'metered') : 'No cap set. Settings → Pace & usage can set one for the day and the month.');
+        const p = el('p', `pace-line pace-${pace.mode === 'off' ? 'off' : reading('metered').state}`);
+        p.append(el('b', undefined, 'Spending: '), sp.cap.day || sp.cap.month ? describePace(reading('metered'), pace.mode, 'metered') : 'No cap set. Settings → Pace & usage can set one for the day and the month.');
         parts.push(p);
       }
     }
@@ -468,16 +469,20 @@ function initUsage() {
     body.replaceChildren(...parts);
   };
 
-  /** Ask Claude for the current numbers; opening the panel asks again unless it just did. */
+  /** Ask Claude for the current numbers, for every Claude account; opening the panel asks again unless it just did. */
   const refresh = async (minAge = 0) => {
     if (!live || Date.now() - lastFetch < minAge) return;
     lastFetch = Date.now();
-    const r = await live.get();
-    if ('error' in r) {
-      problem = r.error;
-      renderPop();
-    } else {
-      problem = '';
+    for (const r of await live.get()) {
+      const main = r.pool === 'plan';
+      if ('error' in r) {
+        if (main) problem = r.error;
+        else otherProblems.set(r.pool, r.error);
+        renderPop();
+        continue;
+      }
+      if (main) problem = '';
+      else otherProblems.delete(r.pool);
       bus.emit('usage:limits', r);
     }
   };
@@ -498,10 +503,9 @@ function initUsage() {
     void refresh(15_000);
   });
   bus.on('usage:limits', (l: Limits) => {
-    // a ChatGPT plan's windows (from Codex) and a Google account's (from Antigravity) have their own sections
-    if (l.pool === 'chatgpt' || l.pool === 'google') {
-      if (l.pool === 'chatgpt') chatgpt = l;
-      else google = l;
+    // every other plan (a ChatGPT plan, a Google account, another Claude account) has a section of its own
+    if (l.pool && l.pool !== 'plan') {
+      others.set(l.pool, l);
       renderPop();
       return;
     }
@@ -527,7 +531,7 @@ function initUsage() {
     renderTray();
     renderPop();
   });
-  bus.on('pacer', (readings: Record<Paced, PaceReading>, mode: PacerMode) => {
+  bus.on('pacer', (readings: Partial<Record<Paced, PaceReading>>, mode: PacerMode) => {
     pace = { readings, mode };
     renderTray();
     renderPop();
