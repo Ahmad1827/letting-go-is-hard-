@@ -410,7 +410,8 @@ How to do it:
 };
 
 /** The owner talking to someone with nothing on. */
-const CHAT = (text: string) => `${OWNER} says: ${text}
+/** The owner's words (already said as "<owner> says: ..." or passed on by a colleague), answered by someone free. */
+const CHAT = (said: string) => `${said}
 
 (If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do, work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed. Don't explore much.)`;
 
@@ -1015,22 +1016,28 @@ export class RealCrew implements Crew {
     this.hooks.parcels(n);
   }
 
-  say(agentId: string, text: string, pictures: Picture[] = []) {
+  /**
+   * The owner's message to someone; `via` when a colleague passes it on (what
+   * their terminal shows: who passed it on, and what they wrote).
+   */
+  say(agentId: string, text: string, pictures: Picture[] = [], via?: { from: string; text: string }) {
     const s = this.staff.get(agentId);
     if (!s) return;
     // just restored and not back yet: this is what they come back to (resume() would start over on top of it)
     if (this.returning.delete(agentId)) this.note(agentId, 'Back at the office');
+    const shown = via ? { label: `${via.from} for ${OWNER}: ${via.text}`, line: { k: 'user' as const, from: via.from, text: via.text } } : { label: `${OWNER}: ${text}`, line: { k: 'user' as const, text } };
+    const says = via ? text : `${OWNER} says: ${text}`;
     // talking to someone with a pitch waiting means "not that, do this instead"
     if (s.pitched || (s.phase === 'queued' && s.idea)) return this.decide(agentId, { kind: 'instead', text, pictures });
     // a package they couldn't make a plan for: try again, with these words
     if (s.parcel && !s.alive && !s.collecting && !s.held && (s.phase === 'idle' || s.phase === 'stopped')) return this.replan(agentId, text, pictures);
     if (s.held) {
-      this.note(agentId, `${OWNER}: ${text} (on hold; they'll get this when reopened)`, { k: 'user', text });
+      this.note(agentId, `${shown.label} (on hold; they'll get this when reopened)`, shown.line);
       this.hooks.term(agentId, { k: 'note', text: "On hold: they'll get this when reopened" });
       s.inbox.push(text);
       return;
     }
-    this.note(agentId, `${OWNER}: ${text}${pictureNote(pictures)}`, { k: 'user', text, pics: pictures.length });
+    this.note(agentId, `${shown.label}${pictureNote(pictures)}`, { ...shown.line, pics: pictures.length });
     s.stalled = false;
     let message = content(text, pictures);
     if (s.stuck && !s.alive) {
@@ -1058,16 +1065,16 @@ export class RealCrew implements Crew {
     } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
-      s.mail.push(`${OWNER} says: ${text}`);
+      s.mail.push(says);
       s.resumeNext = !!s.session;
       return this.resume(agentId, 'stopped', 'Picking the job back up');
     }
     if (s.alive) this.send(agentId, message);
-    else if (s.role === 'worker') this.wake(agentId, `${OWNER} says: ${text}`, pictures);
+    else if (s.role === 'worker') this.wake(agentId, says, pictures);
     else {
       // a question or a chat gets an answer; only something to do becomes a pitch
       s.chatting = text;
-      this.research(agentId, CHAT(text), pictures);
+      this.research(agentId, CHAT(says), pictures);
     }
   }
 
