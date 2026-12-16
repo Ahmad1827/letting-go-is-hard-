@@ -7,7 +7,7 @@ import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
-import type { Decision, Settings, Team, TermEntry } from './agents/types';
+import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
 
 interface RemoteBridge {
   onCall(cb: (cid: number, method: string, params: Record<string, unknown>) => void): void;
@@ -300,6 +300,14 @@ const METHODS: Record<string, (p: Params) => unknown> = {
       // Claude Code's skills and plugins: another harness has none to pick from
       skills: !e.runner,
     }));
+  },
+
+  /** The skills someone could use (what's installed on their engine), and the ones picked for them. */
+  async skills(p) {
+    const a = agentOf(p.agent);
+    const office = (window as { office?: { skills?: { list(engine: string): Promise<{ skills: SkillInfo[]; error?: string }> } } }).office;
+    const got = (await office?.skills?.list(a.status.engine)) ?? { skills: [] };
+    return { agent: a.id, name: a.name, chosen: a.skills, skills: got.skills, error: got.error ?? null };
   },
 };
 
