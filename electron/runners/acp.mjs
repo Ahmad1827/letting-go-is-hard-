@@ -63,7 +63,7 @@ const CLIENT = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: f
  *   args(eng, cfg): the arguments that start its ACP server
  *   env(eng, base): its environment (a key's own home, the key)
  *   signedOut(eng): a reason it can't start, said before even trying, or ''
- *   authMethod(eng): the ACP auth method
+ *   authMethod(eng): the ACP auth method, or null to use its cached login without asking
  *   modes: the office's permission modes as its own
  *   instructions: 'meta' (it takes them as part of its system prompt) or 'brief' (in front of the first message)
  *   meta?(system): the session's _meta carrying them
@@ -71,6 +71,8 @@ const CLIENT = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: f
  *   usageOf?(r): a turn's tokens for pricing: { input (cached included), cached, output }
  *   quota?(eng, launch): a plan's usage windows, or null
  *   quotaReset?(eng, e): when a plan's exhausted quota comes back, in unix seconds
+ *   failure?(text): what went wrong, when it tells of a failed turn in the turn's text instead of failing it
+ *   commandOf?(u) / otherTool?(u): its tool calls as the office names them
  * }
  * emit(id, msg): to the office. hooks: key(engineId), spend(engineId, model, usd), signedOut(engine),
  * hashOf(text), briefOf(session) / rememberBrief(session, hash): which standing instructions a conversation already has.
@@ -132,7 +134,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     });
     const flush = () => {
       if (!e.text.trim()) return;
-      emit(id, { kind: 'assistant', model: e.model, parts: [{ type: 'text', text: e.text }] });
+      emit(id, { kind: 'assistant', model: e.model || e.current, parts: [{ type: 'text', text: e.text }] });
       e.lastText = e.text;
       e.text = '';
     };
@@ -144,7 +146,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     });
     try {
       await e.conn.call('initialize', CLIENT, 60_000);
-      await e.conn.call('authenticate', { methodId: flavor.authMethod(eng) }, 60_000);
+      const method = flavor.authMethod(eng);
+      if (method) await e.conn.call('authenticate', { methodId: method }, 60_000);
       const servers = cfg.lean || cfg.noMcp ? [] : mcpFor(cfg.cwd);
       const meta = flavor.instructions === 'meta' ? flavor.meta(cfg.system) : {};
       if (cfg.resume) {
@@ -152,8 +155,11 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         try {
           const params = { sessionId: cfg.resume, cwd: cfg.cwd, mcpServers: servers, ...meta };
           // picked back up without its history replayed, where the harness can
-          if (flavor.resume === 'resume') await e.conn.call('session/resume', params, 120_000).catch(() => e.conn.call('session/load', params, 120_000));
-          else await e.conn.call('session/load', params, 120_000);
+          const r =
+            flavor.resume === 'resume'
+              ? await e.conn.call('session/resume', params, 120_000).catch(() => e.conn.call('session/load', params, 120_000))
+              : await e.conn.call('session/load', params, 120_000);
+          e.current = r?.models?.currentModelId ?? '';
           e.session = cfg.resume;
         } catch (x) {
           throw Object.assign(new Error(`couldn't reopen it: ${x.message}`), { resumeFailed: true });
@@ -163,6 +169,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       } else {
         const res = await e.conn.call('session/new', { cwd: cfg.cwd, mcpServers: servers, ...meta }, 120_000);
         e.session = res.sessionId;
+        // the model it picked by itself, for showing (not asked for)
+        e.current = res.models?.currentModelId ?? '';
       }
       if (flavor.instructions === 'brief') {
         // no way to add to its system prompt: the office's instructions go in front of the first message
@@ -174,7 +182,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       }
       await e.conn.call('session/set_mode', { sessionId: e.session, modeId: flavor.modes[cfg.mode] ?? 'default' }, 30_000).catch(() => {});
       if (e.model) await e.conn.call('session/set_model', { sessionId: e.session, modelId: e.model }, 30_000).catch((x) => emit(id, { kind: 'note', text: `${flavor.harness} didn't take the model ${e.model}: ${x.message}` }));
-      emit(id, { kind: 'init', model: e.model || 'auto', cwd: cfg.cwd, session: e.session });
+      emit(id, { kind: 'init', model: e.model || e.current || 'auto', cwd: cfg.cwd, session: e.session });
       quota(id, e);
       prompt(id, e, cfg.prompt);
     } catch (x) {
@@ -221,6 +229,9 @@ export function createAcpRunner(flavor, { emit, hooks }) {
   function done(id, e, r) {
     if (e.closed) return;
     e.flush();
+    // a harness that tells of a failed turn in the turn's own text
+    const failure = flavor.failure?.(e.lastText);
+    if (failure) return failed(id, e, new Error(failure));
     e.busy = false;
     const u = r?.usage ?? {};
     const tokens = u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
@@ -248,19 +259,32 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     const msg = String(x?.message ?? x);
     const limited = QUOTA.test(msg);
     const signedOut = !limited && AUTH.test(msg);
-    emit(id, {
-      kind: 'result',
-      ok: false,
-      text: `${flavor.harness}: ${msg}`,
-      cost: e.cost,
-      tokens: 0,
-      context: e.context,
-      signedOut,
-      limited,
+    const tell = (resetsAt) =>
+      emit(id, {
+        kind: 'result',
+        ok: false,
+        text: `${flavor.harness}: ${msg}`,
+        cost: e.cost,
+        tokens: 0,
+        context: e.context,
+        signedOut,
+        limited,
+        ...(resetsAt ? { resetsAt } : {}),
+      });
+    if (limited && e.plan && flavor.quota) {
+      // the plan's windows say when it comes back: the fullest one that's full
+      flavor
+        .quota(e.eng, e.launch)
+        .catch(() => null)
+        .then((l) => {
+          if (l) emit(id, { kind: 'limits', pool: 'google', ...l });
+          const full = Object.values(l?.windows ?? {}).filter((w) => w.utilization >= 0.98);
+          tell(full.length ? Math.max(...full.map((w) => w.resetsAt)) : undefined);
+        });
+    } else if (limited) {
       // a plan's quota comes back when the harness says; a key's per-minute limits sooner
-      ...(limited ? { resetsAt: e.plan && flavor.quotaReset ? flavor.quotaReset(e.eng) : Math.round(Date.now() / 1000) + 120 } : {}),
-    });
-    if (limited) quota(id, e, true);
+      tell(e.plan && flavor.quotaReset ? flavor.quotaReset(e.eng) : Math.round(Date.now() / 1000) + 120);
+    } else tell();
     if (signedOut) hooks.signedOut(e.eng);
     if (!limited && !signedOut) next(id, e);
   }
@@ -286,7 +310,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         e.shown.add(u.toolCallId);
         e.flush();
         const t = toolOf(u, flavor);
-        emit(id, { kind: 'assistant', model: e.model, parts: [{ type: 'tool', id: u.toolCallId, name: t.name, input: t.input }] });
+        emit(id, { kind: 'assistant', model: e.model || e.current, parts: [{ type: 'tool', id: u.toolCallId, name: t.name, input: t.input }] });
         break;
       }
       case 'tool_call_update':
@@ -312,7 +336,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     const t = toolOf(tc, flavor);
     if (!e.shown.has(tc.toolCallId)) {
       e.shown.add(tc.toolCallId);
-      emit(id, { kind: 'assistant', model: e.model, parts: [{ type: 'tool', id: tc.toolCallId, name: t.name, input: t.input }] });
+      emit(id, { kind: 'assistant', model: e.model || e.current, parts: [{ type: 'tool', id: tc.toolCallId, name: t.name, input: t.input }] });
     }
     const options = params.options ?? [];
     return new Promise((resolve) => {
@@ -377,7 +401,8 @@ export async function askAcp(flavor, eng, launch, key) {
   try {
     const run = (async () => {
       await conn.call('initialize', CLIENT, 60_000);
-      const auth = await conn.call('authenticate', { methodId: flavor.authMethod(eng) }, 60_000);
+      const method = flavor.authMethod(eng);
+      const auth = method ? await conn.call('authenticate', { methodId: method }, 60_000) : null;
       const s = await conn.call('session/new', { cwd: launch.cwd, mcpServers: [] }, 120_000);
       const models = (s.models?.availableModels ?? []).map((m) => ({ id: m.modelId, label: m.name || m.modelId }));
       const tier = auth?._meta?.antigravity?.tier ?? s._meta?.antigravity?.tier;
