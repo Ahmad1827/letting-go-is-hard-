@@ -41,7 +41,7 @@ const HARNESSES = {
     command: 'codex',
     option: 'Codex (OpenAI: your ChatGPT plan, or an API key)',
     install: 'npm install -g @openai/codex',
-    plan: 'your ChatGPT plan (the Codex login on this computer)',
+    plan: 'your ChatGPT plan',
     key: 'an OpenAI API key (paid by the token, counted against the spending cap)',
     keyUrl: 'https://platform.openai.com/api-keys',
     signIn: 'Sign in runs Codex’s own login: your browser opens a ChatGPT page. Once signed in, its usage windows are paced like your Claude plan’s.',
@@ -52,7 +52,7 @@ const HARNESSES = {
     command: 'agy',
     option: 'Antigravity (Google: your Google account, or a Gemini API key)',
     install: onWindows ? 'in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
-    plan: 'your Google account, free or on a Google AI plan (the Antigravity login on this computer)',
+    plan: 'your Google account, free or on a Google AI plan',
     key: 'a Gemini API key (paid by the token, counted against the spending cap)',
     keyUrl: 'https://aistudio.google.com/apikey',
     signIn: 'Sign in runs Antigravity’s own login: your browser opens a Google page. Once signed in, its quota (weekly on Google AI Plus and up) is paced like your Claude plan’s.',
@@ -126,6 +126,44 @@ function initSettings() {
     const listed = new Map<string, Listed[]>();
     let presetList: Preset[] = [];
 
+    /**
+     * Which login a plan engine uses: the one already on this computer, or one of
+     * its own the app keeps for it (another account), each paced on its own; and
+     * Sign in, for whichever it is.
+     */
+    const loginChoice = (eng: EngineConfig, what: { here: string; own: string; signIn: string }) => {
+      const parts: HTMLElement[] = [];
+      const radios = el('div', 'radios');
+      for (const [own, label] of [[false, what.here], [true, what.own]] as const) {
+        const l = el('label', 'check');
+        const r = el('input');
+        r.type = 'radio';
+        r.name = `login-${eng.id}`;
+        r.checked = !!eng.ownLogin === own;
+        r.onchange = () => {
+          eng.ownLogin = own || undefined;
+          renderEngines();
+        };
+        l.append(r, label);
+        radios.append(l);
+      }
+      parts.push(el('label', undefined, 'Login'), radios);
+      const signed = el('span', 'hint');
+      const signIn = el('button', undefined, 'Sign in');
+      signIn.type = 'button';
+      signIn.onclick = async () => {
+        const b = office()?.engines;
+        if (!b) return void (signed.textContent = 'Only in the desktop app.');
+        signed.textContent = 'Your browser opens: approve it there...';
+        await b.signIn(eng);
+        signed.textContent = 'Done. Test checks it worked.';
+      };
+      const row = el('div', 'buttons');
+      row.append(signIn, signed);
+      parts.push(row, el('p', 'hint', `${what.signIn}${eng.ownLogin ? ' Its own login is kept by the app for this engine only: sign in there with the other account. Its usage is watched and paced on its own.' : ''}`));
+      return parts;
+    };
+
     /** A Claude Code command line: the built-in one, or another account or binary. */
     const claudeEngine = (eng: EngineConfig, i: number) => {
       const box = el('fieldset', 'engine');
@@ -147,7 +185,17 @@ function initSettings() {
       models.value = modelsText(eng.models);
       models.placeholder = 'model-id | Label, one per line';
       models.oninput = () => (eng.models = parseModels(models.value));
-      box.append(el('label', undefined, 'Name'), name, el('label', undefined, 'Command'), cmd, el('label', undefined, 'Environment'), env, el('label', undefined, 'Models'), models, buttonsFor(eng, i, !builtIn));
+      box.append(el('label', undefined, 'Name'), name, el('label', undefined, 'Command'), cmd);
+      // another engine may be another Claude account: on a login of its own the app keeps, or a Claude Code folder typed in below
+      if (!builtIn)
+        box.append(
+          ...loginChoice(eng, {
+            here: 'the Claude login on this computer (or the Claude Code folder set below as CLAUDE_CONFIG_DIR)',
+            own: 'its own login: another Claude account',
+            signIn: 'Sign in runs Claude Code’s own login: your browser opens a Claude page.',
+          }),
+        );
+      box.append(el('label', undefined, 'Environment'), env, el('label', undefined, 'Models'), models, buttonsFor(eng, i, !builtIn));
       return box;
     };
 
@@ -224,21 +272,7 @@ function initSettings() {
           runs.append(l);
         }
         box.append(el('label', undefined, 'Runs on'), runs);
-        if (!keyed) {
-          const signed = el('span', 'hint');
-          const signIn = el('button', undefined, 'Sign in');
-          signIn.type = 'button';
-          signIn.onclick = async () => {
-            const b = office()?.engines;
-            if (!b) return void (signed.textContent = 'Only in the desktop app.');
-            signed.textContent = 'Your browser opens: approve it there...';
-            await b.signIn(eng);
-            signed.textContent = 'Done. Test checks it worked.';
-          };
-          const row = el('div', 'buttons');
-          row.append(signIn, signed);
-          box.append(row, el('p', 'hint', harness.signIn));
-        }
+        if (!keyed) box.append(...loginChoice(eng, { here: `the ${harness.name} login on this computer`, own: `its own login: another account`, signIn: harness.signIn }));
       }
 
       const provider = eng.provider;
@@ -678,7 +712,7 @@ function initSettings() {
       el('label', undefined, 'Folder whose sub-folders are your projects'),
       root,
       el('h4', undefined, 'AI engines'),
-      el('p', 'hint', 'Agents always run in Claude Code. An engine says whose models it runs on: your Claude plan, another Claude account (CLAUDE_CONFIG_DIR), or another provider (OpenAI, Gemini, OpenRouter, DeepSeek, a model on this computer), reached through a gateway inside the app. Keys are kept encrypted by the app and never given to Claude Code.'),
+      el('p', 'hint', 'An engine is where agents work and on whose models: Claude Code on your Claude plan, Codex on a ChatGPT plan, Antigravity on a Google account (each on the login on this computer, or another account with a login of its own), or Claude Code on another provider’s models (OpenRouter, DeepSeek, a model on this computer) through a gateway inside the app. Agents on different engines work in the same teams. Each account’s usage is paced on its own. Keys are kept encrypted by the app and never given to the agents.'),
       engineBox,
       addRow,
       el('h4', undefined, 'New hires use'),
