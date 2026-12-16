@@ -379,7 +379,10 @@ if (remote) {
     if (shipped !== null && n > shipped) remote.event('shipped', n);
     shipped = n;
   });
-  bus.on('autoapprove', (on: boolean) => (autoApprove = on));
+  bus.on('autoapprove', (on: boolean) => {
+    if (on !== autoApprove) remote.event('autoapprove', on);
+    autoApprove = on;
+  });
   bus.on('settings', (s: Settings) => (settings = s));
   bus.on('pacer', (readings: Partial<Record<Paced, PaceReading>>, mode: PacerMode) => (pace = { readings, mode }));
 }
