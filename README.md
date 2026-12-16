@@ -419,15 +419,17 @@ Settings can also start it hidden when you log in, and make closing the window k
 it does on screen. `--no-start` (or `LETTING_GO_NO_START=1`) stops lgih starting it.
 
 **`lgih` on its own** is the office in your terminal: everyone's work streams past above where
-you type, each person in a colour of their own (their messages, tool calls, results), and
-approvals, questions and pitches show the moment they wait for you.
+you type, each person in a colour of their own, and approvals, questions and pitches show the
+moment they wait for you. It's kept short: what they say (a few lines; `/log dana` has the
+rest), one line of steps each that updates as they work, errors, and the office's notes worth
+knowing. `/detail` shows everything (every step and what it gave back).
 
 ```
 @dana fix the login bug          to Dana (a team's name: the whole team; @all: everyone)
 and add a test for it            plain text goes on to whoever you last talked to
 /approve dana                    /deny, /answer, /pitch approve | reject | instead ...
 /task make the README clearer    a job for whoever is free, or someone new
-/watch backend                   only some people, or a team    /quiet: less chatter
+/watch backend                   only some people, or a team    /detail: everything
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
 
