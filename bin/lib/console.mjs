@@ -92,11 +92,31 @@ export async function startConsole(office) {
     // (readline clears below the prompt as it draws it: the bar goes back)
     screen.draw();
   };
+  /**
+   * Lines a later one replaces where it stands (someone's line of steps), by
+   * key: how many rows up from where the next line goes. Gone once scrolled
+   * near the top, or after the screen is cleared.
+   */
+  const keyed = new Map();
+  const rowsOf = (text) => String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(visible(l) / (process.stdout.columns || 80))), 0);
+  /** Everything keyed moves up by what was just printed. */
+  const moved = (rows) => {
+    const room = (process.stdout.rows || 24) - 4;
+    for (const [k, up] of keyed) up + rows >= room ? keyed.delete(k) : keyed.set(k, up + rows);
+  };
   /** Show something above where they're typing, keeping what they've typed. */
-  const print = (text) => {
+  const print = (text, { key } = {}) => {
     readline.clearLine(process.stdout, 0);
     readline.cursorTo(process.stdout, 0);
+    const up = key && screen.tty ? keyed.get(key) : undefined;
+    if (up !== undefined) {
+      // rewrite it where it is, and come back
+      process.stdout.write(`\x1b[${up + 1}A\r\x1b[2K${fit(text, (process.stdout.columns || 80) - 1)}\x1b[${up + 1}B\r`);
+      return redraw();
+    }
     process.stdout.write(`${text}\n`);
+    moved(rowsOf(text));
+    if (key) keyed.set(key, 0);
     redraw();
   };
 
@@ -129,6 +149,8 @@ export async function startConsole(office) {
   function open(panel) {
     readline.clearLine(process.stdout, 0);
     readline.cursorTo(process.stdout, 0);
+    // opening it moves the screen up by however much it needs: what was where isn't known any more
+    keyed.clear();
     screen.open(panel);
   }
   function openPeople() {
@@ -189,6 +211,7 @@ export async function startConsole(office) {
   });
   process.stdout.on('resize', () => {
     screen.resized();
+    keyed.clear();
     redraw();
   });
   process.on('exit', () => screen.end());
@@ -228,6 +251,7 @@ export async function startConsole(office) {
           return rl.close();
         case 'clear':
           process.stdout.write('\x1b[2J\x1b[H');
+          keyed.clear();
           return screen.draw();
         case 'people':
           return openPeople();
@@ -297,6 +321,8 @@ export async function startConsole(office) {
   let queue = Promise.resolve();
   rl.on('line', (raw) => {
     const line = raw.trim();
+    // what they typed stays on screen, a row (or more) of its own
+    moved(rowsOf(`${target ?? 'office'}› ${raw}`));
     if (!line) return redraw();
     try {
       appendFileSync(HISTORY, `${line}\n`);
