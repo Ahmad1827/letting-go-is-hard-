@@ -2,17 +2,19 @@
 // starts or finishes what, and anything that's waiting for you, each agent in a
 // colour of their own. `lgih watch` prints it; the console (console.mjs) prints
 // it above where you type.
-import { askText, c, pitchText, termLine, who } from './render.mjs';
+import { askText, c, clip, pitchText, termLine, who, width } from './render.mjs';
 
 /** The office's own notes worth seeing in a short stream. */
 const WORTH = /ready for review|merged|shipped|hold|stopped|signed out|limit|failed|error|couldn/i;
 
 /**
  * Follow the office. `print(text)` gets each thing to show; `only` limits it to
- * some people (names or ids, or a team's name: everyone on it). Returns a
- * function that stops following.
+ * some people (names or ids, or a team's name: everyone on it). `brief` shows
+ * only what matters: what they say (a few lines), one line of steps that
+ * updates as they go (print's `{key}` says it replaces the last one), errors,
+ * and the notes worth knowing. Returns a function that stops following.
  */
-export async function follow(office, print, { only = [], quiet = false } = {}) {
+export async function follow(office, print, { only = [], quiet = false, brief = false } = {}) {
   const status = await office.call('status');
   let agents = status.agents;
   let teams = status.teams;
@@ -28,11 +30,50 @@ export async function follow(office, print, { only = [], quiet = false } = {}) {
   const doing = new Map(agents.map((a) => [a.id, a.activity]));
   const asked = new Set(status.approvals.map((p) => p.agent));
   let pitching = status.pitch?.agent ?? null;
+  /** Steps since each last said something, for the one line of steps. */
+  const steps = new Map();
+
+  function short(data) {
+    const e = data.entry;
+    const head = `${who(data.name)}${' '.repeat(Math.max(0, 8 - data.name.length))}  `;
+    const w = width() - 12;
+    switch (e.k) {
+      case 'user':
+        // what you said, you know; a teammate's message in a line
+        if (e.from) print(`${head}${c.dim(`${e.from} → `)}${clip(e.text, w - e.from.length - 3)}`);
+        return;
+      case 'text': {
+        steps.delete(data.agent);
+        const said = String(e.text ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+        if (!said.length) return;
+        const keep = said.slice(0, 3).map((l) => clip(l, w));
+        if (said.length > 3) keep.push(c.dim(`… /log ${data.name.toLowerCase()} for the rest`));
+        print(keep.map((l, i) => (i ? ' '.repeat(10) : head) + l).join('\n'));
+        return;
+      }
+      case 'tool': {
+        const n = (steps.get(data.agent) ?? 0) + 1;
+        steps.set(data.agent, n);
+        const count = n > 1 ? c.dim(` · ${n} steps`) : '';
+        const arg = e.arg ? c.dim(` ${clip(e.arg, Math.max(10, w - e.name.length - 14))}`) : '';
+        print(`${head}${c.green('●')} ${e.name}${arg}${count}`, { key: `steps:${data.agent}` });
+        return;
+      }
+      case 'out':
+        if (e.error) print(`${head}${c.red(`⎿ ${clip(String(e.text ?? '').split('\n').find((l) => l.trim()) ?? 'failed', w - 2)}`)}`);
+        return;
+      case 'note':
+        if (WORTH.test(e.text)) print(`${head}${c.dim(c.italic(clip(e.text, w)))}`);
+        return;
+      default:
+    }
+  }
 
   const stop = await office.listen((event, data) => {
     switch (event) {
       case 'line': {
         if (!wanted(data.agent, data.name)) return;
+        if (brief) return short(data);
         // the office's own notes are chatter in a live stream, except a few worth knowing
         if (quiet && data.entry.k === 'note' && !WORTH.test(data.entry.text)) return;
         const text = termLine(data.entry, { indent: '' });
