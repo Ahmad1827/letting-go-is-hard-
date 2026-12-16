@@ -1265,6 +1265,8 @@ export class RealCrew implements Crew {
         this.research(id);
       }
     }
+    // back from the background with pitches off: what waited (nothing new starts while hidden) starts now
+    if (!on && !this.pitching) this.startTheLine();
     this.checkAllDone();
   }
 
