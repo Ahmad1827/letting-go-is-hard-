@@ -251,9 +251,52 @@ inside.kill();
 
 // ---------------------------------------------------------------- the console's panels and bar
 
-console.log('console screen:');
+console.log('console panels:');
+const { peoplePanel } = await import('../bin/lib/panels.mjs');
 const { fit, visible } = await import('../bin/lib/screen.mjs');
 check(visible(fit('\x1b[1mabcdefghij\x1b[0m', 6)) === 6 && visible('\x1b[32mok\x1b[0m') === 2, 'lines are cut to the width they show at, colours left out of the count');
+const calls = [];
+const staff = [agent('ann', 'Ann', { engineId: 'claude', skills: [] }), agent('bob', 'Bob', { engineId: 'claude', skills: ['s1'] })];
+const fake = {
+  call: async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'skills') return { chosen: ['s1'], skills: [{ id: 's1', name: 'pdf', description: 'PDFs' }, { id: 's2', name: 'docx', description: 'Word' }, { id: 's3', name: 'xlsx', description: 'Sheets' }], error: null };
+    if (method === 'hire') return { agent: 'eve', name: 'Eve' };
+    return {};
+  },
+};
+let shut = 0;
+let skillsFor = null;
+const ui = {
+  office: fake,
+  agents: () => staff,
+  engines: [
+    { id: 'claude', name: 'Claude Code', models: ['sonnet', 'opus'], labels: { opus: 'Opus' }, skills: true },
+    { id: 'codex', name: 'Codex', models: ['gpt-5.5'], labels: {}, skills: false },
+  ],
+  print: () => {},
+  refresh: () => {},
+  close: () => shut++,
+  talkTo: () => {},
+  skills: (a) => (skillsFor = a),
+};
+const people = peoplePanel(ui);
+check(people.height() === 5 && people.lines(100).some((l) => /Ann/.test(l)) && people.lines(100).some((l) => /hire someone/.test(l)), 'People lists everyone, and a row to hire');
+people.key(undefined, { name: 'right' });
+people.key(undefined, { name: 'right' });
+check(!calls.some(([m]) => m === 'model') && people.lines(100).some((l) => /Opus/.test(l)), 'a model chosen shows at once and isn’t sent while keys are still being pressed');
+await new Promise((r) => setTimeout(r, 900));
+check(calls.filter(([m]) => m === 'model').length === 1 && calls.find(([m]) => m === 'model')[1].model === 'opus', 'then one change goes: the model the keys stopped on');
+people.key(undefined, { name: 'x' });
+check(!calls.some(([m]) => m === 'fire') && people.lines(100).some((l) => /x again lets Ann go/.test(l)), 'x asks first');
+people.key(undefined, { name: 'x' });
+check(calls.some(([m, p]) => m === 'fire' && p.agent === 'ann'), 'x again lets them go');
+people.key(undefined, { name: 'down' });
+people.key(undefined, { name: 'e' });
+people.key(undefined, { name: 'escape' });
+check(shut === 1 && calls.some(([m, p]) => m === 'engine' && p.agent === 'bob' && p.engine === 'codex'), 'e moves them to the next engine, and closing sends it straight away');
+people.key(undefined, { name: 's' });
+check(skillsFor?.id === 'bob', 's opens their skills');
 server.close();
 for (const c of clients) c.sock.destroy();
 console.log(problems.length ? `\n${problems.length} wrong` : '\nAll good');
