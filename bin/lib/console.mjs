@@ -1,6 +1,6 @@
 // `lgih` on its own: the office in your terminal. Everyone's work streams past
-// above where you type, in their own colours; a status bar sits at the
-// bottom, F2 opens People
+// above where you type, in their own colours and kept short (what they say, one
+// line of steps, errors); a status bar sits at the bottom, F2 opens People
 // (engines, models, hiring) and F3 Skills. What you type goes to them:
 //   @dana fix the login bug        to Dana (or to a team, by its name)
 //   @dana @rick look at this        to both
@@ -24,7 +24,7 @@ const HELP = `${c.bold('Talking')}
   <message>                 to whoever you last talked to       /to <agent>  to someone else
   /task <message>           a job for whoever is free (or someone new)
 ${c.bold('Seeing')}
-  /status   /log <agent> [-n 40]   /watch <agent|team|all>   /quiet (less chatter)
+  /status   /log <agent> [-n 40]   /watch <agent|team|all>   /detail (everything, or short again)
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
@@ -35,13 +35,13 @@ ${c.bold('People')}
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'quiet', 'clear', 'task', 'people', 'skills'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
 
 export async function startConsole(office) {
   let target = null;
   let only = [];
-  let quiet = false;
+  let brief = true;
   /** What the status bar shows, kept up to date from the office's events. */
   const first = await office.call('status');
   const state = { agents: first.agents, approvals: first.approvals, pitch: first.pitch, shipped: first.shipped, pace: first.pacer, autoApprove: first.autoApprove };
@@ -150,7 +150,7 @@ export async function startConsole(office) {
   let latest = null;
   const watchAgain = async () => {
     latest?.stop();
-    latest = await follow(office, print, { only, quiet });
+    latest = await follow(office, print, { only, brief });
   };
   await watchAgain();
 
@@ -249,10 +249,11 @@ export async function startConsole(office) {
           only = !rest.length || rest[0] === 'all' ? [] : rest.map((r) => r.replace(/^@/, ''));
           await watchAgain();
           return print(c.dim(`Showing ${only.length ? only.join(', ') : 'everyone'}.`));
+        case 'detail':
         case 'quiet':
-          quiet = !quiet;
+          brief = cmd === 'quiet' ? true : !brief;
           await watchAgain();
-          return print(c.dim(quiet ? 'Less chatter: the office’s own notes are left out.' : 'Everything again.'));
+          return print(c.dim(brief ? 'Short: what they say, a line of steps, errors. /detail shows everything.' : 'Everything: every step and what it gave back. /detail again for short.'));
         case 'task': {
           const text = rest.join(' ');
           if (!text) throw new Said('/task <what to do>');
