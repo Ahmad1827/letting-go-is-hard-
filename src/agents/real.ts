@@ -1081,7 +1081,7 @@ export class RealCrew implements Crew {
       s.followUp = text;
       this.reopenJob(s);
       if (s.idea) message = content(FOLLOW_UP(text, s.idea), pictures);
-    } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && this.followUp(agentId, text, pictures)) return;
+    } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && !this.elsewhere(s, text) && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
       s.mail.push(says);
@@ -1145,6 +1145,12 @@ export class RealCrew implements Crew {
   private reopenJob(s: Staff) {
     const team = this.teamOf(s);
     if (team && s.role === 'manager' && !team.job && s.last?.job && s.last.team === team.id) team.job = s.last.job;
+  }
+
+  /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
+  private elsewhere(s: Staff, text: string) {
+    const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
+    return !!about && s.last?.idea.path !== about;
   }
 
   /** Free, and asked something: pick the finished job's conversation back up instead of starting from nothing. */
