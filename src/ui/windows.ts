@@ -713,7 +713,7 @@ function initSettings() {
       void Promise.all([...typedKeys].map(([id, key]) => b?.setKey(id, key))).then(() => bus.emit('settings:save', draft));
       w.hide();
     };
-    const terminalBox = terminalSection();
+    const terminalBox = terminalSection(draft);
     form.append(
       el('h4', undefined, 'Projects'),
       el('label', undefined, 'Folder whose sub-folders are your projects'),
@@ -914,7 +914,7 @@ export function initWindows() {
  * Settings → The terminal: the lgih command on the PATH, and the office's tools
  * (lgih mcp) in the agents you use in your own terminal.
  */
-function terminalSection() {
+function terminalSection(draft: Settings) {
   const box = el('div', 'terminal-setup');
   const b = office()?.terminal;
   box.append(
@@ -931,8 +931,15 @@ function terminalSection() {
   cliRow.append(install, cliLine);
   const tools = el('div', 'buttons');
   const toolHint = el('p', 'hint', '');
+  const atLogin = el('input');
+  atLogin.type = 'checkbox';
+  atLogin.checked = !!draft.startAtLogin;
+  atLogin.onchange = () => (draft.startAtLogin = atLogin.checked);
+  const login = el('label', 'check');
+  login.append(atLogin, 'Start the office in the background when I log in, so lgih finds it there (it also starts by itself when lgih needs it)');
   box.append(
     cliRow,
+    login,
     el('p', 'hint', 'Your own agents can use the office too: add its tools to them and they can hand jobs to your office’s agents and wait for the result (approving stays with you). Agents working inside the office never get them.'),
     tools,
     toolHint,

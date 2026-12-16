@@ -10,6 +10,7 @@ import { setupShell } from './shell.mjs';
 import { setupHandoff } from './handoff.mjs';
 import { engine, loadSettings, poolOf, saveSettings, settings, testEngine } from './settings.mjs';
 import { planType, planUsage } from './usage.mjs';
+import { startAtLogin } from './login.mjs';
 import { startRemote } from './remote.mjs';
 import { cliStatus, connectTool, installCli, refreshCli, toolsStatus } from './terminal.mjs';
 import { createGateway } from './gateway/server.mjs';
@@ -132,7 +133,9 @@ Menu.setApplicationMenu(null);
 ipcMain.handle('projects:list', () => listProjects());
 ipcMain.handle('settings:get', () => settings());
 ipcMain.handle('settings:set', async (_e, next) => {
+  const was = !!settings().startAtLogin;
   const saved = await saveSettings(next);
+  if (!!saved.startAtLogin !== was) startAtLogin(saved.startAtLogin);
   // a removed engine's key goes with it
   await forgetKeys(new Set(saved.engines.map((e) => e.id)));
   sendSpend();

@@ -213,6 +213,8 @@ export interface Settings {
   /** On closing with work in progress. */
   /** 'hide': closing the window keeps the office running hidden, for the terminal (lgih show brings it back). */
   onClose: 'ask' | 'finish' | 'stop' | 'hide';
+  /** Start the office hidden when the owner logs in, for the terminal. */
+  startAtLogin?: boolean;
   /** The Claude plan the pace knobs are sized for (see pace.ts). */
   plan: 'pro' | 'max5' | 'max20' | 'api';
   /** The style these knobs came from for that plan (see pace.ts), or 'custom'. */
