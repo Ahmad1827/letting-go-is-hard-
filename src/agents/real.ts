@@ -209,11 +209,11 @@ const TEAM_DONE = /^\s*TEAM DONE\s*$/m;
 const NEW_JOB = /^\s*NEW JOB\s*$/m;
 
 /** The owner's message to someone about the job they finished: answered in that job's own conversation. */
-const FOLLOW_UP = (text: string, idea: Idea) => `${text}
+const FOLLOW_UP = (text: string, idea: Idea, workers: string[] = []) => `${text}
 
 (${OWNER} is talking to you about the job you finished here. For reference:
 ${jobBrief(idea)}
-Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
+Answer from what you did, and only change things if ${OWNER} asks you to.${workers.length ? ` If part of it is for ${workers.join(' or ')}, hand it out with an assign block: that's the only thing that starts them, and none of them is working on anything until you do. Never tell ${OWNER} someone is on it unless you've assigned it.` : ''} If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
 
 const PITCH_FORMAT = `\`\`\`pitch
 {"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"], "size": "<small | medium | large>"}
@@ -1094,7 +1094,7 @@ export class RealCrew implements Crew {
       this.setPhase(s, 'work');
       s.followUp = text;
       this.reopenJob(s);
-      if (s.idea) message = content(FOLLOW_UP(text, s.idea), pictures);
+      if (s.idea) message = content(FOLLOW_UP(text, s.idea, this.crewOf(s)), pictures);
     } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && !this.elsewhere(s, text) && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
@@ -1161,6 +1161,12 @@ export class RealCrew implements Crew {
     if (team && s.role === 'manager' && !team.job && s.last?.job && s.last.team === team.id) team.job = s.last.job;
   }
 
+  /** A manager's workers by name, while their team has a job on (a finished one counts once reopened). */
+  private crewOf(s: Staff) {
+    const team = this.teamOf(s);
+    return team?.job && s.role === 'manager' ? team.workers.map((w) => this.nameOf(w)) : [];
+  }
+
   /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
   private elsewhere(s: Staff, text: string) {
     const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
@@ -1188,7 +1194,7 @@ export class RealCrew implements Crew {
     const team = this.teamOf(s);
     const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : last.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !last.idea.path);
     this.emitNow(agentId, 'thinking', `About "${last.idea.title}"`);
-    this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea), pictures), mode: this.workMode(last.mode) });
+    this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea, this.crewOf(s)), pictures), mode: this.workMode(last.mode) });
     return true;
   }
 
