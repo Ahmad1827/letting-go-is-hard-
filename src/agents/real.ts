@@ -1081,6 +1081,7 @@ export class RealCrew implements Crew {
     else {
       // a question or a chat gets an answer; only something to do becomes a pitch
       s.chatting = text;
+      s.asker = null;
       this.research(agentId, CHAT(says), pictures);
     }
   }
