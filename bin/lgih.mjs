@@ -2,6 +2,7 @@
 // lgih: your Letting Go Is Hard office, from the terminal. The app has to be
 // running; this talks to it (see lib/client.mjs). `lgih help` says what it does.
 import { connect, Said } from './lib/client.mjs';
+import { reach, startOffice } from './lib/start.mjs';
 import { HELP, parse, run } from './lib/commands.mjs';
 import { readFileSync } from 'node:fs';
 import { c } from './lib/render.mjs';
@@ -34,7 +35,37 @@ async function main() {
   }
   // on its own in a terminal: the console; piped, there's nothing to type into
   if (!cmd && !process.stdin.isTTY) return console.log(HELP);
-  const office = await connect();
+  const say = (text) => console.error(c.dim(text));
+
+  if (cmd === 'start') {
+    try {
+      (await connect()).close();
+      return console.log(c.dim('The office is already running.'));
+    } catch (e) {
+      if (!(e instanceof Said) || !e.closed) throw e;
+    }
+    (await startOffice(say)).close();
+    return console.log(`${c.green('✓')} The office is running in the background. lgih talks to it; lgih show opens its window.`);
+  }
+  if (cmd === 'quit' || cmd === 'stop-office') {
+    let office;
+    try {
+      office = await connect();
+    } catch (e) {
+      if (e instanceof Said && e.closed) return console.log(c.dim('The office isn’t running.'));
+      throw e;
+    }
+    const r = await office.call('quit', { finish: !!flags.finish });
+    office.close();
+    return console.log(
+      r.finishing
+        ? `${c.green('✓')} ${r.finishing} ${r.finishing === 1 ? 'agent finishes their job' : 'agents finish their jobs'} in the background, then the office closes by itself.`
+        : `${c.green('✓')} The office is closing. Everyone picks up where they were next time.`,
+    );
+  }
+
+  // not running: start it (unless asked not to)
+  const office = await reach({ start: !flags['no-start'], say });
   if (!cmd) {
     const { startConsole } = await import('./lib/console.mjs');
     office.following = true;

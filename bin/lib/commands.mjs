@@ -8,7 +8,7 @@ import { c, needsYou, pitchText, statusTable, termLine, who } from './render.mjs
 import { follow } from './watch.mjs';
 import { lastWords, startWait } from './wait.mjs';
 
-export const HELP = `${c.bold('lgih')}: your Letting Go Is Hard office, from the terminal (the app must be running).
+export const HELP = `${c.bold('lgih')}: your Letting Go Is Hard office, from the terminal (it starts the office in the background when it isn't running).
 
   lgih                             the office in your terminal: everyone's work streams past,
                                    @name talks to them, /help for the rest
@@ -39,6 +39,8 @@ ${c.bold('People')}
   lgih engines                     the engines they can work on
   lgih auto on|off                 approve pitches by themselves (let go)
   lgih show                        bring the office window up
+  lgih start                       start the office in the background (any command does, if needed)
+  lgih quit [--finish]             close it (--finish: approved jobs finish first, in the background)
 
 ${c.bold('For other agents')}
   lgih mcp                         an MCP server: Claude Code, Codex or Antigravity can hand work to the office
@@ -48,11 +50,12 @@ ${c.bold('For other agents')}
 ${c.bold('Options')}
   --project <dir>   what a message is about (default: this folder, if it's a project)
   --no-project      don't say which project
+  --no-start        don't start the office if it isn't running (or LETTING_GO_NO_START=1)
   --json            answers as JSON, for scripts
 `;
 
 /** Arguments: words, and --flags (with a value unless they're switches). */
-const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q', 'wait', 'w']);
+const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q', 'wait', 'w', 'no-start', 'finish']);
 export function parse(argv) {
   const words = [];
   const flags = {};
