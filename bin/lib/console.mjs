@@ -6,11 +6,11 @@
 //   @dana @rick look at this        to both
 //   just text                       to whoever you last talked to (/to changes it)
 //   /approve, /pitch approve, ...   the same commands as lgih's, with a slash
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
-import { pickFree, parse, run, words } from './commands.mjs';
+import { folderHere, pickFree, parse, run, words } from './commands.mjs';
 import { c, needsYou, who } from './render.mjs';
 import { peoplePanel, skillsPanel } from './panels.mjs';
 import { createLive } from './live.mjs';
@@ -388,17 +388,12 @@ export async function startConsole(office) {
   process.exit(0);
 }
 
-/** The project the console was started in, when it looks like one: what messages are about. */
-let here;
-function projectHere(st) {
-  if (here !== undefined) return here || undefined;
-  const cwd = process.cwd();
-  const root = st.projectsRoot;
-  const inRoot = root && cwd !== root && cwd.startsWith(root + path.sep);
-  // a repo's .git is a folder, or a file in a worktree
-  here = inRoot || existsSync(path.join(cwd, '.git')) ? cwd : '';
-  return here || undefined;
-}
+/**
+ * The folder the console was started in: what messages are about, and where
+ * the work happens. Not the home folder, the drive's root or the projects
+ * folder itself: none of those is a project.
+ */
+const projectHere = (st) => folderHere(st.projectsRoot);
 
 
 /** Who works here, a line each: the console's opening. */

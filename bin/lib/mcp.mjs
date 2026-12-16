@@ -7,10 +7,9 @@
 // apart by LETTING_GO_AGENT), so the office can't end up talking to itself.
 //
 // The Model Context Protocol over stdio: one JSON-RPC message per line.
-import { existsSync } from 'node:fs';
-import path from 'node:path';
 import readline from 'node:readline';
 import { Said } from './client.mjs';
+import { folderHere } from './commands.mjs';
 import { reach } from './start.mjs';
 import { statusTable, termLine } from './render.mjs';
 import { lastWords, startWait } from './wait.mjs';
@@ -60,11 +59,8 @@ const TOOLS = [
   },
 ];
 
-/** The project the client is working in, when it looks like one. */
-function here() {
-  const cwd = process.cwd();
-  return existsSync(path.join(cwd, '.git')) ? cwd : undefined;
-}
+/** The project the client is working in: the folder it runs in (see folderHere). */
+const here = () => folderHere();
 
 /** A job's outcome in words. */
 function outcome(name, done) {
