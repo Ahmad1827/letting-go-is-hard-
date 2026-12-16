@@ -10,7 +10,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
 import { pickFree, parse, run, words } from './commands.mjs';
-import { c, statusTable, who } from './render.mjs';
+import { c, needsYou, who } from './render.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
 
@@ -107,7 +107,7 @@ export async function startConsole(office) {
   });
 
   console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · /help · Ctrl+D to leave`)}`);
-  console.log(statusTable(first));
+  console.log(peopleLines(first));
   screen.start();
   redraw();
 
@@ -255,6 +255,15 @@ function projectHere(st) {
   return here || undefined;
 }
 
+
+/** Who works here, a line each: the console's opening. */
+function peopleLines(s) {
+  const out = [];
+  if (!s.agents.length) out.push(c.dim('Nobody works here yet: /hire brings someone in.'));
+  for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${a.model}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
+  out.push(...needsYou(s));
+  return out.join('\n');
+}
 
 /** The status bar: how many, how many working, what's waiting for you, the plan's pace; the keys on the right. */
 function statusBar(st, w) {
