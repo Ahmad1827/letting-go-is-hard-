@@ -1,7 +1,7 @@
 import { bus } from '../bus';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './pixels';
 import { DEFAULT_SETTINGS, engineIn, modelLabel } from '../agents/crew';
-import type { EngineConfig, Phase, Settings, Team } from '../agents/types';
+import type { EngineConfig, EngineModel, ModelPrice, Phase, ProviderConfig, Settings, Team } from '../agents/types';
 import { hintFor, knobsFor, paceOf, PLANS, STYLES, type Effort, type Plan, type Style } from '../agents/pace';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
@@ -13,8 +13,51 @@ import { briefForm, handoffBridge } from './paste';
  * Work Board in the owner's office.
  */
 
-type Bridge = { settings?: { testEngine(e: EngineConfig): Promise<{ ok: boolean; text: string }> } };
+/** A provider preset, as electron/gateway/providers.mjs offers them. */
+interface Preset { id: string; name: string; kind: ProviderConfig['kind']; baseUrl: string; keyUrl?: string; local?: boolean; reasoning?: ProviderConfig['reasoning']; hint: string; /** false: kept for engines set up on it, not offered for new ones */ offered?: boolean }
+/** A model a provider lists, with what it said about it. */
+interface Listed { id: string; label: string; context?: number; maxOut?: number; price?: ModelPrice }
+interface KeyInfo { set: boolean; ends: string; weak: boolean }
+type Bridge = {
+  settings?: { testEngine(e: EngineConfig): Promise<{ ok: boolean; text: string }> };
+  engines?: {
+    presets(): Promise<Preset[]>;
+    models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
+    setKey(id: string, key: string): Promise<KeyInfo>;
+    keyInfo(ids: string[]): Promise<Record<string, KeyInfo>>;
+    signIn(e: EngineConfig): Promise<{ ok: boolean }>;
+  };
+};
 const office = () => (window as { office?: Bridge }).office;
+/** Agents in another harness: OpenAI's Codex and Google's Gemini CLI. */
+const HARNESSES = {
+  codex: {
+    name: 'Codex',
+    option: 'Codex (OpenAI: your ChatGPT plan, or an API key)',
+    npm: '@openai/codex',
+    plan: 'your ChatGPT plan (the Codex login on this computer)',
+    key: 'an OpenAI API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    signIn: 'Sign in runs Codex’s own login: your browser opens a ChatGPT page. Once signed in, its 5-hour and weekly windows are paced like your Claude plan’s.',
+    hint: 'GPT works in OpenAI’s own agent, Codex, with its own tools and instructions, so it works the way it was trained to. Codex agents join teams with everyone else.',
+  },
+  gemini: {
+    name: 'Gemini CLI',
+    option: 'Gemini CLI (Google: your Google account, or an API key)',
+    npm: '@google/gemini-cli',
+    plan: 'your Google account (the Gemini CLI login on this computer)',
+    key: 'a Gemini API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    signIn: 'Sign in runs Gemini CLI’s own login: your browser opens a Google page. Its daily quota starts over at midnight in California.',
+    hint: 'Gemini works in Google’s own agent, Gemini CLI, with its own tools and instructions, so it works the way it was made to. Gemini agents join teams with everyone else.',
+  },
+} as const;
+
+/** "Ollama (this computer)" is Ollama; "Other (OpenAI-compatible)" is OpenAI-compatible. */
+const shortName = (p: Preset) => (p.id === 'custom' ? 'OpenAI-compatible' : p.name.replace(/ \(.*\)$/, ''));
+/** The presets, asked for once. */
+let presetsAsked: Promise<Preset[]> | null = null;
+const presets = () => (presetsAsked ??= office()?.engines?.presets().catch(() => []) ?? Promise.resolve([]));
 
 let settings: Settings = DEFAULT_SETTINGS;
 let agents: AgentView[] = [];
@@ -57,69 +100,329 @@ function initSettings() {
 
     // engines
     const engineBox = el('div', 'engines');
-    const renderEngines = () => {
-      engineBox.replaceChildren(
-        ...draft.engines.map((eng, i) => {
-          const box = el('fieldset', 'engine');
-          const builtIn = eng.id === 'claude-code';
-          box.append(el('legend', undefined, builtIn ? `${eng.name} (built in)` : eng.name));
-          const name = el('input');
-          name.value = eng.name;
-          name.oninput = () => (eng.name = name.value);
-          const cmd = el('input');
-          cmd.value = eng.command;
-          cmd.oninput = () => (eng.command = cmd.value);
-          const env = el('textarea');
-          env.rows = 2;
-          env.value = envText(eng.env);
-          env.placeholder = 'KEY=value, one per line';
-          env.oninput = () => (eng.env = parseEnv(env.value));
-          const models = el('textarea');
-          models.rows = 3;
-          models.value = modelsText(eng.models);
-          models.placeholder = 'model-id | Label, one per line';
-          models.oninput = () => (eng.models = parseModels(models.value));
-          const result = el('span', 'hint');
-          const test = el('button', undefined, 'Test');
-          test.type = 'button';
-          test.onclick = async () => {
-            result.textContent = 'Testing...';
-            const r = await office()?.settings?.testEngine(eng);
-            result.textContent = r ? (r.ok ? `OK: ${r.text}` : `Failed: ${r.text}`) : 'Only in the desktop app.';
-            result.className = r?.ok ? 'hint ok' : 'hint error';
+    /** Keys typed in this window, saved with the settings (never shown again once saved). */
+    const typedKeys = new Map<string, string>();
+    /** What's known about each engine's saved key. */
+    let keyInfo: Record<string, KeyInfo> = {};
+    /** Each provider engine's model list, once loaded. */
+    const listed = new Map<string, Listed[]>();
+    let presetList: Preset[] = [];
+
+    /** A Claude Code command line: the built-in one, or another account or binary. */
+    const claudeEngine = (eng: EngineConfig, i: number) => {
+      const box = el('fieldset', 'engine');
+      const builtIn = eng.id === 'claude-code';
+      box.append(el('legend', undefined, builtIn ? `${eng.name} (built in)` : eng.name));
+      const name = el('input');
+      name.value = eng.name;
+      name.oninput = () => (eng.name = name.value);
+      const cmd = el('input');
+      cmd.value = eng.command;
+      cmd.oninput = () => (eng.command = cmd.value);
+      const env = el('textarea');
+      env.rows = 2;
+      env.value = envText(eng.env);
+      env.placeholder = 'KEY=value, one per line';
+      env.oninput = () => (eng.env = parseEnv(env.value));
+      const models = el('textarea');
+      models.rows = 3;
+      models.value = modelsText(eng.models);
+      models.placeholder = 'model-id | Label, one per line';
+      models.oninput = () => (eng.models = parseModels(models.value));
+      box.append(el('label', undefined, 'Name'), name, el('label', undefined, 'Command'), cmd, el('label', undefined, 'Environment'), env, el('label', undefined, 'Models'), models, buttonsFor(eng, i, !builtIn));
+      return box;
+    };
+
+    /** Test and (unless built in) Remove. */
+    const buttonsFor = (eng: EngineConfig, i: number, removable: boolean) => {
+      const result = el('span', 'hint');
+      const test = el('button', undefined, 'Test');
+      test.type = 'button';
+      test.onclick = async () => {
+        result.textContent = 'Testing...';
+        // a key typed but not saved yet is saved first, so the test uses it
+        const typed = typedKeys.get(eng.id);
+        if (typed && office()?.engines) {
+          keyInfo[eng.id] = await office()!.engines!.setKey(eng.id, typed);
+          typedKeys.delete(eng.id);
+        }
+        const r = await office()?.settings?.testEngine(eng);
+        result.textContent = r ? (r.ok ? `OK: ${r.text}` : `Failed: ${r.text}`) : 'Only in the desktop app.';
+        result.className = r?.ok ? 'hint ok' : 'hint error';
+      };
+      const row = el('div', 'buttons');
+      row.append(test);
+      if (removable) {
+        const remove = el('button', undefined, 'Remove');
+        remove.type = 'button';
+        remove.onclick = () => {
+          draft.engines.splice(i, 1);
+          if (draft.defaultEngine === eng.id) draft.defaultEngine = 'claude-code';
+          renderEngines();
+          renderDefaults();
+        };
+        row.append(remove);
+      }
+      row.append(result);
+      return row;
+    };
+
+    /**
+     * An engine on another provider: its key, its models (light, main, large,
+     * standing in for Claude's Haiku, Sonnet and Opus) and what they cost.
+     */
+    const providerEngine = (eng: EngineConfig, i: number) => {
+      const box = el('fieldset', 'engine');
+      const harness = eng.runner ? HARNESSES[eng.runner] : null;
+      const preset = eng.provider ? presetList.find((p) => p.id === eng.provider!.preset) : null;
+      const kind = harness?.name ?? eng.provider!.name;
+      box.append(el('legend', undefined, eng.name === kind ? eng.name : `${eng.name} (${kind})`));
+      if (preset) box.append(el('p', 'hint', preset.hint));
+      if (harness) box.append(el('p', 'hint', harness.hint));
+      const name = el('input');
+      name.value = eng.name;
+      name.oninput = () => (eng.name = name.value);
+      box.append(el('label', undefined, 'Name'), name);
+      // keyed: paid by the token (a provider's key, or a harness on its API key); else its plan, or free
+      const keyed = eng.runner ? eng.auth === 'key' : !eng.provider!.local;
+
+      if (harness && eng.runner) {
+        const cmd = el('input');
+        cmd.value = eng.command;
+        cmd.oninput = () => (eng.command = cmd.value.trim() || eng.runner!);
+        box.append(el('label', undefined, `Command (install with: npm install -g ${harness.npm})`), cmd);
+        const runs = el('div', 'radios');
+        for (const [auth, label] of [['plan', harness.plan], ['key', harness.key]] as const) {
+          const l = el('label', 'check');
+          const r = el('input');
+          r.type = 'radio';
+          r.name = `auth-${eng.id}`;
+          r.checked = (eng.auth ?? 'plan') === auth;
+          r.onchange = () => {
+            eng.auth = auth;
+            renderEngines();
+          };
+          l.append(r, label);
+          runs.append(l);
+        }
+        box.append(el('label', undefined, 'Runs on'), runs);
+        if (!keyed) {
+          const signed = el('span', 'hint');
+          const signIn = el('button', undefined, 'Sign in');
+          signIn.type = 'button';
+          signIn.onclick = async () => {
+            const b = office()?.engines;
+            if (!b) return void (signed.textContent = 'Only in the desktop app.');
+            signed.textContent = 'Your browser opens: approve it there...';
+            await b.signIn(eng);
+            signed.textContent = 'Done. Test checks it worked.';
           };
           const row = el('div', 'buttons');
-          row.append(test);
-          if (!builtIn) {
-            const remove = el('button', undefined, 'Remove');
-            remove.type = 'button';
-            remove.onclick = () => {
-              draft.engines.splice(i, 1);
-              if (draft.defaultEngine === eng.id) draft.defaultEngine = 'claude-code';
-              renderEngines();
-              renderDefaults();
-            };
-            row.append(remove);
-          }
-          row.append(result);
-          box.append(el('label', undefined, 'Name'), name, el('label', undefined, 'Command'), cmd, el('label', undefined, 'Environment'), env, el('label', undefined, 'Models'), models, row);
-          return box;
-        }),
+          row.append(signIn, signed);
+          box.append(row, el('p', 'hint', harness.signIn));
+        }
+      }
+
+      const provider = eng.provider;
+      if (provider) {
+        const url = el('input');
+        url.value = provider.baseUrl;
+        url.placeholder = 'https://.../v1';
+        url.oninput = () => (provider.baseUrl = url.value.trim());
+        box.append(el('label', undefined, 'Address of the API'), url);
+        if (provider.preset === 'custom') {
+          const local = el('input');
+          local.type = 'checkbox';
+          local.checked = !!provider.local;
+          local.onchange = () => {
+            provider.local = local.checked;
+            renderEngines();
+          };
+          const l = el('label', 'check');
+          l.append(local, 'Runs on this computer: it costs nothing and needs no key');
+          box.append(l);
+        }
+      }
+
+      if (keyed) {
+        const key = el('input');
+        key.type = 'password';
+        key.autocomplete = 'off';
+        const info = keyInfo[eng.id];
+        key.placeholder = typedKeys.has(eng.id) ? 'typed, saved with the settings' : info?.set ? `saved (ends ${info.ends}); type a new one to replace it` : 'paste your API key';
+        key.value = typedKeys.get(eng.id) ?? '';
+        key.oninput = () => typedKeys.set(eng.id, key.value.trim());
+        const label = el('label', undefined, 'API key ');
+        const keyUrl = preset?.keyUrl ?? harness?.keyUrl;
+        if (keyUrl) {
+          const get = el('a', undefined, '(get one)');
+          get.href = keyUrl;
+          get.target = '_blank';
+          label.append(get);
+        }
+        box.append(label, key);
+        if (info?.weak) box.append(el('p', 'hint error', 'This computer has no keychain the app can use, so the key is only obscured on disk, not encrypted.'));
+      }
+
+      // the models: loaded from the provider, then one picked for each role
+      const status = el('span', 'hint');
+      const load = el('button', undefined, listed.has(eng.id) ? 'Reload models' : 'Load models');
+      load.type = 'button';
+      load.onclick = async () => {
+        const b = office()?.engines;
+        if (!b) return void (status.textContent = 'Only in the desktop app.');
+        status.textContent = 'Asking for its models...';
+        const r = await b.models(eng, typedKeys.get(eng.id));
+        if (r.error || !r.models) {
+          status.textContent = `Couldn't list them: ${r.error ?? 'no answer'}`;
+          status.className = 'hint error';
+          return;
+        }
+        listed.set(eng.id, r.models.sort((a, b) => a.id.localeCompare(b.id)));
+        renderEngines();
+      };
+      const loadRow = el('div', 'buttons');
+      loadRow.append(load, status);
+      box.append(el('label', undefined, 'Models'), loadRow);
+
+      const known = new Map<string, Listed>();
+      for (const m of eng.models) if (m.id) known.set(m.id, m);
+      for (const m of listed.get(eng.id) ?? []) known.set(m.id, { ...m, price: known.get(m.id)?.price ?? m.price });
+      const tiers = (eng.tiers ??= { main: '' });
+      /** Keep the engine's models to the ones picked, carrying what's known about each. */
+      const sync = () => {
+        const ids = [...new Set([tiers.main, tiers.light, tiers.large].filter((x): x is string => !!x))];
+        const models: EngineModel[] = [{ id: '', label: tiers.main ? `Main (${known.get(tiers.main)?.label ?? tiers.main})` : 'Main model' }];
+        for (const id of ids) {
+          const k = known.get(id) ?? eng.models.find((m) => m.id === id);
+          models.push({ id, label: k?.label ?? id, ...(k?.price ? { price: k.price } : {}), ...(k?.maxOut ? { maxOut: k.maxOut } : {}) });
+        }
+        eng.models = models;
+        // every listed model's price: a harness may pick a model by itself (Gemini's "auto"), and that's still counted
+        const prices = Object.fromEntries([...known.values()].filter((m) => m.price).map((m) => [m.id, m.price!]));
+        if (Object.keys(prices).length) eng.prices = { ...eng.prices, ...prices };
+      };
+      const pick = (role: 'main' | 'light' | 'large', title: string, hint: string) => {
+        const sel = el('select');
+        if (role !== 'main') sel.append(Object.assign(el('option', undefined, '(the main model)'), { value: '' }));
+        else if (!tiers.main) sel.append(Object.assign(el('option', undefined, known.size ? '(pick one)' : '(load the models first)'), { value: '' }));
+        for (const m of known.values()) {
+          const cost = m.price ? ` · $${m.price.in}/$${m.price.out}` : '';
+          sel.append(Object.assign(el('option', undefined, `${m.label === m.id ? m.id : `${m.label} (${m.id})`}${cost}`), { value: m.id }));
+        }
+        sel.value = tiers[role] ?? '';
+        sel.onchange = () => {
+          tiers[role] = sel.value;
+          sync();
+          renderEngines();
+          renderDefaults();
+        };
+        const l = el('label', 'check');
+        l.append(el('b', undefined, title), sel, el('span', 'hint', hint));
+        return l;
+      };
+      box.append(
+        pick('main', 'Main ', ' does the work (Claude’s Sonnet).'),
+        pick('light', 'Light ', eng.runner ? ' small jobs and looking for ideas (Claude’s Haiku).' : ' small jobs, looking for ideas, Claude Code’s own chores (Claude’s Haiku).'),
+        pick('large', 'Large ', ' large jobs when Settings → Pace matches the model to the job (Claude’s Opus).'),
       );
+
+      // prices, for the spending count and cap
+      const picked = eng.models.filter((m) => m.id);
+      if (picked.length && keyed) {
+        const table = el('table', 'usage-table');
+        const head = el('tr');
+        head.append(el('th', undefined, 'Price per million tokens'), el('th', undefined, 'input'), el('th', undefined, 'cached'), el('th', undefined, 'output'));
+        table.append(head);
+        // says which models still have no price, as prices are typed
+        const priceNote = el('p', 'hint');
+        const showPriceNote = () => {
+          const missing = picked.filter((m) => !Number.isFinite(m.price?.in) || !Number.isFinite(m.price?.out));
+          priceNote.className = missing.length ? 'hint error' : 'hint';
+          priceNote.textContent = missing.length
+            ? `No price for ${missing.map((m) => m.id).join(', ')}: what it spends isn't counted, so the spending cap can't hold it back. Prices are on the provider's pricing page.`
+            : eng.provider?.preset === 'openrouter'
+              ? 'OpenRouter says what each call really cost; these prices are only used if it doesn’t.'
+              : 'Filled in from OpenRouter’s public price list where it has them; check them against the provider’s pricing page.';
+        };
+        for (const m of picked) {
+          const tr = el('tr');
+          const cell = (field: keyof ModelPrice) => {
+            const td = el('td');
+            const n = el('input');
+            n.type = 'number';
+            n.min = '0';
+            n.step = 'any';
+            n.style.width = '6em';
+            n.value = m.price?.[field] !== undefined ? String(m.price[field]) : '';
+            n.placeholder = field === 'cached' ? 'as input' : '$';
+            n.oninput = () => {
+              // a half-filled price is kept as typed; the gateway only uses one with both input and output
+              const p: Partial<ModelPrice> = { ...m.price, [field]: n.value === '' ? undefined : Math.max(0, Number(n.value)) };
+              if (Object.values(p).every((v) => v === undefined)) delete m.price;
+              else m.price = p as ModelPrice;
+              showPriceNote();
+            };
+            td.append(n);
+            return td;
+          };
+          tr.append(el('td', undefined, m.id), cell('in'), cell('cached'), cell('out'));
+          table.append(tr);
+        }
+        box.append(table, priceNote);
+        showPriceNote();
+      }
+      if (eng.provider) box.append(el('p', 'hint', 'Works with every tool Claude Code has. Web search goes through OpenRouter’s own search; other providers have none.'));
+      box.append(buttonsFor(eng, i, true));
+      return box;
     };
-    const add = el('button', undefined, 'Add engine...');
-    add.type = 'button';
-    add.onclick = () => {
-      draft.engines.push({
-        id: `engine-${Date.now().toString(36)}`,
-        name: 'My LLM',
-        command: 'claude',
-        env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '' },
-        models: [{ id: '', label: 'Default' }],
+
+    const renderEngines = () => {
+      engineBox.replaceChildren(...draft.engines.map((eng, i) => (eng.provider || eng.runner ? providerEngine(eng, i) : claudeEngine(eng, i))));
+    };
+    // what's known about saved keys, and the presets, come from the app
+    void office()
+      ?.engines?.keyInfo(draft.engines.map((e) => e.id))
+      .then((info) => {
+        keyInfo = info;
+        if (engineBox.isConnected) renderEngines();
       });
+
+    const kind = el('select');
+    for (const [id, h] of Object.entries(HARNESSES)) kind.append(Object.assign(el('option', undefined, h.option), { value: `runner:${id}` }));
+    kind.append(Object.assign(el('option', undefined, 'Claude Code (another account or command)'), { value: '' }));
+    const add = el('button', undefined, 'Add engine');
+    add.type = 'button';
+    void presets().then((list) => {
+      presetList = list;
+      for (const p of list) if (p.offered !== false) kind.append(Object.assign(el('option', undefined, `${p.name} (through Claude Code)`), { value: p.id }));
+      if (engineBox.isConnected) renderEngines();
+    });
+    add.onclick = () => {
+      const id = `engine-${Date.now().toString(36)}`;
+      const p = presetList.find((x) => x.id === kind.value);
+      const runner = kind.value.startsWith('runner:') ? (kind.value.slice(7) as 'codex' | 'gemini') : null;
+      if (runner) {
+        // on the plan by default: the login that's already there costs nothing extra
+        draft.engines.push({ id, name: HARNESSES[runner].name, command: runner, env: {}, runner, auth: 'plan', models: [{ id: '', label: 'Main model' }], tiers: { main: '' } });
+      } else if (!p) {
+        draft.engines.push({ id, name: 'Claude Code (2)', command: 'claude', env: { CLAUDE_CONFIG_DIR: '' }, models: [{ id: '', label: 'Default' }] });
+      } else {
+        draft.engines.push({
+          id,
+          name: shortName(p),
+          command: 'claude',
+          env: {},
+          models: [{ id: '', label: 'Main model' }],
+          provider: { preset: p.id, name: shortName(p), kind: p.kind, baseUrl: p.baseUrl, ...(p.local ? { local: true } : {}), ...(p.reasoning ? { reasoning: p.reasoning } : {}) },
+          tiers: { main: '' },
+        });
+      }
       renderEngines();
       renderDefaults();
     };
+    const addRow = el('div', 'buttons');
+    addRow.append(kind, add);
 
     // defaults for new hires
     const defEngine = el('select');
@@ -241,6 +544,21 @@ function initSettings() {
         l.append(...parts);
         return l;
       };
+      /** A dollar amount for the spending cap; empty or 0 is no cap. Not part of the style. */
+      const money = (key: 'day' | 'month') => {
+        const n = el('input');
+        n.type = 'number';
+        n.min = '0';
+        n.step = 'any';
+        n.style.width = '6em';
+        n.placeholder = 'no cap';
+        const cap = (draft.spendCap ??= { day: 0, month: 0 });
+        n.value = cap[key] ? String(cap[key]) : '';
+        n.oninput = () => (cap[key] = Math.max(0, Number(n.value) || 0));
+        const box = el('span');
+        box.append('$', n);
+        return box;
+      };
       const pickModel = (key: 'workerModel' | 'pitchModel' | 'largeModel', first: string) => {
         const sel = modelOptions(first);
         sel.value = draft[key] ?? '';
@@ -285,6 +603,8 @@ function initSettings() {
         row('Pitch only after ', number('pitchAfterMin', 0, 240), ' minutes with nothing to do'),
         row('Look for ideas with ', pickModel('pitchModel', 'Their own model')),
         row('Pacer: ', select('pacer', [['off', 'off'], ['guard', 'pause just before a limit'], ['steady', 'spread usage evenly (24/7)']])),
+        row('Spending cap: ', money('day'), ' a day, ', money('month'), ' a month'),
+        el('p', 'hint', 'For engines paid by the token: other providers, and Claude on an API key (empty = no cap). The pacer treats it like your plan’s limits, slowing down and then pausing just before it (24/7 spreads it over the day and the month), and nothing more is spent past it. Only those agents are held; anyone on your Claude plan or on this computer carries on.'),
       );
     };
     renderPace();
@@ -330,7 +650,9 @@ function initSettings() {
     form.onsubmit = (e) => {
       e.preventDefault();
       draft.projectsRoot = root.value.trim() || draft.projectsRoot;
-      bus.emit('settings:save', draft);
+      // keys first, so an engine never starts without the key that was just typed
+      const b = office()?.engines;
+      void Promise.all([...typedKeys].map(([id, key]) => b?.setKey(id, key))).then(() => bus.emit('settings:save', draft));
       w.hide();
     };
     form.append(
@@ -338,9 +660,9 @@ function initSettings() {
       el('label', undefined, 'Folder whose sub-folders are your projects'),
       root,
       el('h4', undefined, 'AI engines'),
-      el('p', 'hint', 'Agents run on Claude Code-compatible command lines. Point Claude Code at another LLM with ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, or at another account with CLAUDE_CONFIG_DIR.'),
+      el('p', 'hint', 'Agents always run in Claude Code. An engine says whose models it runs on: your Claude plan, another Claude account (CLAUDE_CONFIG_DIR), or another provider (OpenAI, Gemini, OpenRouter, DeepSeek, a model on this computer), reached through a gateway inside the app. Keys are kept encrypted by the app and never given to Claude Code.'),
       engineBox,
-      add,
+      addRow,
       el('h4', undefined, 'New hires use'),
       rowOf(defEngine, defModel),
       el('h4', undefined, 'Approvals'),
