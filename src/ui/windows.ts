@@ -29,27 +29,45 @@ type Bridge = {
   };
 };
 const office = () => (window as { office?: Bridge }).office;
-/** Agents in another harness: OpenAI's Codex and Google's Gemini CLI. */
+/** Windows or not: Antigravity installs with a different command on each. */
+const onWindows = /win/i.test(navigator.platform);
+/**
+ * Agents in another harness: OpenAI's Codex, and Google's Antigravity (how a
+ * personal Google account uses Gemini since June 2026) or Gemini CLI (for a key).
+ */
 const HARNESSES = {
   codex: {
     name: 'Codex',
+    command: 'codex',
     option: 'Codex (OpenAI: your ChatGPT plan, or an API key)',
-    npm: '@openai/codex',
+    install: 'npm install -g @openai/codex',
     plan: 'your ChatGPT plan (the Codex login on this computer)',
     key: 'an OpenAI API key (paid by the token, counted against the spending cap)',
     keyUrl: 'https://platform.openai.com/api-keys',
-    signIn: 'Sign in runs Codex’s own login: your browser opens a ChatGPT page. Once signed in, its 5-hour and weekly windows are paced like your Claude plan’s.',
+    signIn: 'Sign in runs Codex’s own login: your browser opens a ChatGPT page. Once signed in, its usage windows are paced like your Claude plan’s.',
     hint: 'GPT works in OpenAI’s own agent, Codex, with its own tools and instructions, so it works the way it was trained to. Codex agents join teams with everyone else.',
+  },
+  antigravity: {
+    name: 'Antigravity',
+    command: 'agy',
+    option: 'Antigravity (Google: your Google account, or a Gemini API key)',
+    install: onWindows ? 'in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    plan: 'your Google account, free or on a Google AI plan (the Antigravity login on this computer)',
+    key: 'a Gemini API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    signIn: 'Sign in runs Antigravity’s own login: your browser opens a Google page. Once signed in, its quota (weekly on Google AI Plus and up) is paced like your Claude plan’s.',
+    hint: 'Gemini works in Google’s own agent, Antigravity CLI, with its own tools, and the office’s instructions go in its system prompt. Antigravity agents join teams with everyone else.',
   },
   gemini: {
     name: 'Gemini CLI',
-    option: 'Gemini CLI (Google: your Google account, or an API key)',
-    npm: '@google/gemini-cli',
-    plan: 'your Google account (the Gemini CLI login on this computer)',
+    command: 'gemini',
+    option: 'Gemini CLI (Google: a Gemini API key, or a work account)',
+    install: 'npm install -g @google/gemini-cli',
+    plan: 'a Google work account with Gemini Code Assist Standard or Enterprise (personal accounts use Antigravity now)',
     key: 'a Gemini API key (paid by the token, counted against the spending cap)',
     keyUrl: 'https://aistudio.google.com/apikey',
-    signIn: 'Sign in runs Gemini CLI’s own login: your browser opens a Google page. Its daily quota starts over at midnight in California.',
-    hint: 'Gemini works in Google’s own agent, Gemini CLI, with its own tools and instructions, so it works the way it was made to. Gemini agents join teams with everyone else.',
+    signIn: 'Sign in runs Gemini CLI’s own login: your browser opens a Google page. Google no longer lets personal accounts sign in here: on one, add Antigravity instead.',
+    hint: 'Gemini works in Google’s older agent, Gemini CLI, with its own tools and instructions. On a personal Google account, add Antigravity instead.',
   },
 } as const;
 
@@ -190,7 +208,7 @@ function initSettings() {
         const cmd = el('input');
         cmd.value = eng.command;
         cmd.oninput = () => (eng.command = cmd.value.trim() || eng.runner!);
-        box.append(el('label', undefined, `Command (install with: npm install -g ${harness.npm})`), cmd);
+        box.append(el('label', undefined, `Command (install with: ${harness.install})`), cmd);
         const runs = el('div', 'radios');
         for (const [auth, label] of [['plan', harness.plan], ['key', harness.key]] as const) {
           const l = el('label', 'check');
@@ -401,10 +419,10 @@ function initSettings() {
     add.onclick = () => {
       const id = `engine-${Date.now().toString(36)}`;
       const p = presetList.find((x) => x.id === kind.value);
-      const runner = kind.value.startsWith('runner:') ? (kind.value.slice(7) as 'codex' | 'gemini') : null;
+      const runner = kind.value.startsWith('runner:') ? (kind.value.slice(7) as keyof typeof HARNESSES) : null;
       if (runner) {
         // on the plan by default: the login that's already there costs nothing extra
-        draft.engines.push({ id, name: HARNESSES[runner].name, command: runner, env: {}, runner, auth: 'plan', models: [{ id: '', label: 'Main model' }], tiers: { main: '' } });
+        draft.engines.push({ id, name: HARNESSES[runner].name, command: HARNESSES[runner].command, env: {}, runner, auth: 'plan', models: [{ id: '', label: 'Main model' }], tiers: { main: '' } });
       } else if (!p) {
         draft.engines.push({ id, name: 'Claude Code (2)', command: 'claude', env: { CLAUDE_CONFIG_DIR: '' }, models: [{ id: '', label: 'Default' }] });
       } else {

@@ -14,6 +14,10 @@ export type Pool = 'plan' | 'chatgpt' | 'google' | 'metered' | 'free';
 /** The plans, by name. */
 export const PLAN_NAMES: Record<'plan' | 'chatgpt' | 'google', string> = { plan: 'Claude plan', chatgpt: 'ChatGPT plan', google: 'Google account' };
 
+/** The harnesses agents can work in besides Claude Code, by name. */
+export const HARNESS_NAMES = { codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' } as const;
+export const harnessName = (eng: EngineConfig) => (eng.runner ? HARNESS_NAMES[eng.runner] : 'Claude Code');
+
 export function poolOf(eng: EngineConfig | undefined, s: Settings): Pool {
   if (!eng) return s.plan === 'api' ? 'metered' : 'plan';
   if (eng.provider) return eng.provider.local ? 'free' : 'metered';

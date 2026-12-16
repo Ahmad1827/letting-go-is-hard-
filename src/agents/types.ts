@@ -179,8 +179,8 @@ export interface EngineConfig {
   models: EngineModel[];
   /** Set: Claude Code runs on this provider's models instead of Claude's. */
   provider?: ProviderConfig;
-  /** Set: agents run in this harness instead of Claude Code (OpenAI's Codex, Google's Gemini CLI). */
-  runner?: 'codex' | 'gemini';
+  /** Set: agents run in this harness instead of Claude Code (OpenAI's Codex, Google's Antigravity or Gemini CLI). */
+  runner?: 'codex' | 'antigravity' | 'gemini';
   /** A harness's login: its plan (a ChatGPT plan, a Google account), or an API key paid by the token. */
   auth?: 'plan' | 'key';
   /** Prices of every model the provider listed, for one it picks by itself (Gemini's "auto"); USD per million tokens. */

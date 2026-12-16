@@ -121,13 +121,13 @@ export function engine(id) {
 
 /**
  * Who pays for an engine's work: 'plan' (the Claude subscription, watched by
- * its usage windows), 'chatgpt' (Codex on a ChatGPT plan), 'google' (Gemini CLI
+ * its usage windows), 'chatgpt' (Codex on a ChatGPT plan), 'google' (Antigravity
  * on a Google account), 'metered' (paid by the token: a provider, any of them on
  * an API key) or 'free' (a model on this computer). src/agents/pools.ts has the same rule.
  */
 export function poolOf(eng, s = settings()) {
   if (eng.provider) return eng.provider.local ? 'free' : 'metered';
-  // Codex on a ChatGPT plan, Gemini CLI on a Google account: each plan watched on its own
+  // Codex on a ChatGPT plan, Antigravity (or Gemini CLI) on a Google account: each plan watched on its own
   if (eng.runner) return eng.auth === 'key' ? 'metered' : eng.runner === 'codex' ? 'chatgpt' : 'google';
   const env = eng.env ?? {};
   if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_BASE_URL) return 'metered';

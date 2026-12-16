@@ -1,7 +1,7 @@
 import { OWNER } from '../owner';
 import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, offers, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
-import { poolOfEngine, type Pool } from './pools';
+import { HARNESS_NAMES, harnessName, poolOfEngine, type Pool } from './pools';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
 /**
@@ -313,10 +313,10 @@ Skills: every installed skill is yours to use; when one fits, load it with the S
 Only ask for one this task needs, and never for one that's already installed. If ${OWNER} says yes it gets installed and you're restarted with it loaded; if not, carry on without it.`;
 
 /**
- * The same, for an agent in Codex or Gemini CLI: their own tools, no Claude
+ * The same, for an agent in Codex, Antigravity or Gemini CLI: their own tools, no Claude
  * Code skills or plugins, and questions for the owner asked in plain words.
  */
-const POWERS_FOR = (harness: 'codex' | 'gemini') => `You work in ${harness === 'codex' ? 'Codex' : 'Gemini CLI'} on this PC, with its own tools; your colleagues may work in other tools (Claude Code, Codex, Gemini CLI) and on other models, and you all share the same projects, branches and messages. Once your work is approved you can run any program, and start apps to test your work (the app you're building, Blender, a browser...): start long-running ones in the background so you aren't stuck waiting, and close what you opened when you're done. Use the MCP tools you have (Blender's, for example, when Blender is open). If an app's MCP tools can't connect, the app isn't open: start it yourself (where it's installed is listed below), wait for it, and try again a few times, a few seconds apart. Never ask ${OWNER} to open an app you can start yourself; only ask if it really isn't installed or won't start.
+const POWERS_FOR = (harness: keyof typeof HARNESS_NAMES) => `You work in ${HARNESS_NAMES[harness]} on this PC, with its own tools; your colleagues may work in other tools (Claude Code, Codex, Antigravity, Gemini CLI) and on other models, and you all share the same projects, branches and messages. Once your work is approved you can run any program, and start apps to test your work (the app you're building, Blender, a browser...): start long-running ones in the background so you aren't stuck waiting, and close what you opened when you're done. Use the MCP tools you have (Blender's, for example, when Blender is open). If an app's MCP tools can't connect, the app isn't open: start it yourself (where it's installed is listed below), wait for it, and try again a few times, a few seconds apart. Never ask ${OWNER} to open an app you can start yourself; only ask if it really isn't installed or won't start.
 When something is ${OWNER}'s call, ask in plain words at the end of your message and stop there, rather than guessing; ${OWNER}'s answer comes as your next message.`;
 
 const MANAGER_RESEARCH_PROMPT = (name: string, workers: string[]) => `You are ${name}, a manager in ${OWNER}'s office leading a team: ${workers.join(', ')}. The current folder holds ${OWNER}'s projects, one per sub-folder (ignore hidden folders).
@@ -598,7 +598,7 @@ export class RealCrew implements Crew {
     const who = this.staff.get(agentId);
     const eng = engineIn(this.settings, who?.engine ?? this.settings.defaultEngine);
     const keyed = !!eng.provider || eng.auth === 'key';
-    const harness = eng.runner === 'codex' ? 'Codex' : eng.runner === 'gemini' ? 'Gemini CLI' : 'Claude Code';
+    const harness = harnessName(eng);
     const why = keyed ? `${eng.name} turned down its API key: {name} is on hold until it's fixed in Settings` : `${harness} is signed out: {name} is on hold until you sign in again`;
     this.note(agentId, keyed ? `${eng.name} turned down its API key` : `${harness} is signed out`);
     for (const [id, s] of this.staff)
@@ -1906,7 +1906,7 @@ export class RealCrew implements Crew {
     s.lastModel = model ?? '';
     this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
-      this.note(agentId, `Couldn't start ${engineIn(this.settings, s.engine).runner === 'codex' ? 'Codex' : engineIn(this.settings, s.engine).runner === 'gemini' ? 'Gemini CLI' : 'Claude Code'}: ${e.message}`);
+      this.note(agentId, `Couldn't start ${harnessName(engineIn(this.settings, s.engine))}: ${e.message}`);
     });
   }
 
