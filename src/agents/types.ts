@@ -211,7 +211,8 @@ export interface Settings {
    */
   pitchModel: string;
   /** On closing with work in progress. */
-  onClose: 'ask' | 'finish' | 'stop';
+  /** 'hide': closing the window keeps the office running hidden, for the terminal (lgih show brings it back). */
+  onClose: 'ask' | 'finish' | 'stop' | 'hide';
   /** The Claude plan the pace knobs are sized for (see pace.ts). */
   plan: 'pro' | 'max5' | 'max20' | 'api';
   /** The style these knobs came from for that plan (see pace.ts), or 'custom'. */

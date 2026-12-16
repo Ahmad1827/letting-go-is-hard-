@@ -744,7 +744,7 @@ function initSettings() {
       el('h4', undefined, 'The terminal'),
       terminalBox,
       el('h4', undefined, 'Closing with work in progress'),
-      radios('onclose', draft.onClose, [['ask', 'Ask me'], ['finish', 'Let them finish in the background'], ['stop', 'Stop them and close']], (v) => (draft.onClose = v)),
+      radios('onclose', draft.onClose, [['ask', 'Ask me'], ['finish', 'Let them finish in the background'], ['stop', 'Stop them and close'], ['hide', 'Keep the office running in the background (for lgih: lgih show or opening the app brings it back, lgih quit closes it)']], (v) => (draft.onClose = v)),
       buttons,
     );
     w.body.replaceChildren(form);

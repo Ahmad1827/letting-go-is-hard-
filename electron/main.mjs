@@ -92,6 +92,8 @@ function workingCount() {
 }
 
 async function requestClose() {
+  // kept running for the terminal: the window goes, the office stays (lgih show brings it back)
+  if (settings().onClose === 'hide') return win.hide();
   const n = await workingCount();
   let choice = settings().onClose;
   if (n > 0 && choice === 'ask') {
