@@ -435,8 +435,11 @@ export class RealCrew implements Crew {
   /** New settings; a changed wait restarts the countdown for anyone waiting to pitch. */
   set settings(next: Settings) {
     const was = this.current.pitchAfterMin;
+    const pitched = this.current.pitches === true;
     this.current = next;
     if (next.pitchAfterMin !== was) for (const [id, s] of this.staff) if (s.phase === 'idle' && s.resting && !s.held) this.rest(id, s.resting === 'always');
+    // pitches just turned off: whatever was waiting for an OK starts
+    if (pitched && next.pitches !== true) this.startTheLine();
   }
   /** Whose work the pacer says to slow down (see pacer.ts): nobody there goes looking for ideas of their own. */
   private slow = new Set<Pool>();
@@ -2328,6 +2331,20 @@ export class RealCrew implements Crew {
     this.line.push(agentId);
     this.note(agentId, waiting);
     this.refreshLine();
+  }
+
+  /** Pitches turned off: everyone waiting in line starts on theirs. */
+  private startTheLine() {
+    if (this.background) return;
+    for (const id of [...this.line]) {
+      const s = this.staff.get(id);
+      if (!s?.idea || s.held) continue;
+      this.leaveLine(id);
+      s.seen.add(s.idea.title);
+      if (s.idea.handoff) s.parcel = null;
+      this.note(id, `Starting on "${s.idea.title}" (pitches are off)`);
+      void this.startWork(id, s.idea);
+    }
   }
 
   private leaveLine(agentId: string) {
