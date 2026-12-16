@@ -148,6 +148,8 @@ export interface Crew {
   settings: Settings;
   /** Agents in the middle of an approved job. */
   workingCount(): number;
+  /** The owner's terminal is in this folder: work about it happens there. */
+  workHere?(path: string): void;
   /** The window is hidden: finish current jobs, start nothing new (true), or carry on as normal (false). */
   setBackground(on: boolean): void;
   /** Stop whatever the agent is doing right now. */

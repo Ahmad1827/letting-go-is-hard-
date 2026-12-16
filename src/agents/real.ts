@@ -464,6 +464,13 @@ export class RealCrew implements Crew {
   private windows = new Map<Pool, Record<string, UsageWindow>>();
   private teams = new Map<string, TeamState>();
   private line: string[] = [];
+  /** Folders the owner's terminal is in (lgih): work about one of them happens in it. */
+  private here = new Set<string>();
+
+  workHere(path: string) {
+    const p = path.trim().replace(/[\\/]+$/, '');
+    if (p) this.here.add(p);
+  }
 
   constructor(private readonly bridge: AgentBridge, private readonly hooks: CrewHooks) {
     bridge.onMessage((id, msg) => this.onMessage(id, msg));
