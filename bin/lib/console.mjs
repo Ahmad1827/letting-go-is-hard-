@@ -1,5 +1,6 @@
 // `lgih` on its own: the office in your terminal. Everyone's work streams past
-// above where you type, in their own colours, and what you type goes to them:
+// above where you type, in their own colours, and a status bar sits at the
+// bottom. What you type goes to them:
 //   @dana fix the login bug        to Dana (or to a team, by its name)
 //   @dana @rick look at this        to both
 //   just text                       to whoever you last talked to (/to changes it)
@@ -10,7 +11,10 @@ import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
 import { pickFree, parse, run, words } from './commands.mjs';
 import { c, statusTable, who } from './render.mjs';
+import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
+
+const BUSY = new Set(['thinking', 'reading', 'writing', 'running', 'talking', 'done', 'collecting']);
 
 const HISTORY = path.join(HOME, 'history');
 const HELP = `${c.bold('Talking')}
@@ -33,6 +37,9 @@ export async function startConsole(office) {
   let target = null;
   let only = [];
   let quiet = false;
+  /** What the status bar shows, kept up to date from the office's events. */
+  const first = await office.call('status');
+  const state = { agents: first.agents, approvals: first.approvals, pitch: first.pitch, shipped: first.shipped, pace: first.pacer, autoApprove: first.autoApprove };
 
   try {
     mkdirSync(HOME, { recursive: true });
@@ -45,6 +52,8 @@ export async function startConsole(office) {
   } catch {
     // first time
   }
+
+  const screen = createScreen({ bar: (w) => statusBar(state, w) });
 
   const names = () => [...(latest?.agents() ?? []).map((a) => a.name.toLowerCase()), ...(latest?.teams() ?? []).map((t) => t.name.toLowerCase()), 'all'];
   const rl = readline.createInterface({
@@ -67,6 +76,8 @@ export async function startConsole(office) {
     readline.clearLine(process.stdout, 0);
     readline.cursorTo(process.stdout, 0);
     rl.prompt(true);
+    // (readline clears below the prompt as it draws it: the bar goes back)
+    screen.draw();
   };
   /** Show something above where they're typing, keeping what they've typed. */
   const print = (text) => {
@@ -83,13 +94,34 @@ export async function startConsole(office) {
   };
   await watchAgain();
 
-  console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`(${office.version}) · @name to talk to someone · /help · Ctrl+D to leave`)}`);
-  const s = await office.call('status');
-  console.log(statusTable(s));
+  // the bar's figures, as they change
+  await office.listen((event, data) => {
+    if (event === 'agents') state.agents = data;
+    else if (event === 'approvals') state.approvals = data;
+    else if (event === 'pitch') state.pitch = data;
+    else if (event === 'shipped') state.shipped = data;
+    else if (event === 'pace') state.pace = data;
+    else if (event === 'autoapprove') state.autoApprove = data;
+    else return;
+    screen.draw();
+  });
+
+  console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · /help · Ctrl+D to leave`)}`);
+  console.log(statusTable(first));
+  screen.start();
   redraw();
+
+  // (readline clears below the prompt as it redraws the line: the bar goes back)
+  process.stdin.on('keypress', () => screen.draw());
+  process.stdout.on('resize', () => {
+    screen.resized();
+    redraw();
+  });
+  process.on('exit', () => screen.end());
 
   office.onClose(() => {
     print(c.red('The office closed.'));
+    screen.end();
     process.exit(0);
   });
 
@@ -120,7 +152,8 @@ export async function startConsole(office) {
         case 'exit':
           return rl.close();
         case 'clear':
-          return process.stdout.write('\x1b[2J\x1b[H');
+          process.stdout.write('\x1b[2J\x1b[H');
+          return screen.draw();
         case 'to': {
           if (!rest[0]) {
             target = null;
@@ -204,6 +237,7 @@ export async function startConsole(office) {
     rl.close();
   });
   await new Promise((resolve) => rl.on('close', resolve));
+  screen.end();
   console.log(c.dim('Bye. The office carries on.'));
   office.close();
   process.exit(0);
@@ -221,3 +255,32 @@ function projectHere(st) {
   return here || undefined;
 }
 
+
+/** The status bar: how many, how many working, what's waiting for you, the plan's pace; the keys on the right. */
+function statusBar(st, w) {
+  const a = st.agents;
+  const busy = a.filter((x) => BUSY.has(x.activity)).length;
+  const parts = [a.length ? `${c.bold(String(a.length))} ${a.length === 1 ? 'person' : 'people'}` : c.dim('nobody yet')];
+  if (a.length) parts.push(busy ? c.green(`${busy} working`) : c.dim('all free'));
+  if (st.approvals.length) parts.push(c.yellow(`▲ ${st.approvals.length} need${st.approvals.length === 1 ? 's' : ''} you`));
+  if (st.pitch) parts.push(c.magenta(`◆ ${st.pitch.name} pitching`));
+  const worst = Object.values(st.pace?.pools ?? {})
+    .filter(Boolean)
+    .sort((x, y) => (y.used ?? 0) - (x.used ?? 0))[0];
+  if (worst?.used !== undefined) {
+    const pct = `plan ${Math.round(worst.used * 100)}%`;
+    parts.push(worst.state === 'stop' ? c.red(`${pct} · paused`) : worst.state === 'slow' ? c.yellow(`${pct} · slowing`) : c.dim(pct));
+  }
+  if (st.autoApprove) parts.push(c.dim('auto-approve'));
+  if (st.shipped) parts.push(c.dim(`✔ ${st.shipped} shipped`));
+  const left = ` ${parts.join(c.dim(' · '))}`;
+  const right = `${c.dim('/help')} `;
+  const gap = w - visible(left) - visible(right);
+  const line = gap >= 2 ? `${left}${' '.repeat(gap)}${right}` : fit(left, w);
+  // a strip of its own: a darker background, kept under every colour change
+  if (!process.env.NO_COLOR && process.stdout.isTTY) {
+    const bg = '\x1b[48;5;236m';
+    return `${bg}${line.replaceAll('\x1b[0m', `\x1b[0m${bg}`)}${' '.repeat(Math.max(0, w - visible(line)))}\x1b[0m`;
+  }
+  return line;
+}
