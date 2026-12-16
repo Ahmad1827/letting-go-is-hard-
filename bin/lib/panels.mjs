@@ -155,6 +155,8 @@ export function skillsPanel(ui, agent) {
   let all = null;
   let error = null;
   let chosen = new Set(agent.skills ?? []);
+  /** What they had when it opened: on top, and staying put while things are picked. */
+  let had = new Set(chosen);
   let filter = '';
   let at = 0;
 
@@ -164,6 +166,7 @@ export function skillsPanel(ui, agent) {
       all = r.skills;
       error = r.error;
       chosen = new Set(r.chosen);
+      had = new Set(r.chosen);
       ui.refresh();
     })
     .catch((e) => {
@@ -174,8 +177,7 @@ export function skillsPanel(ui, agent) {
 
   const shown = () => {
     const q = filter.toLowerCase();
-    // picked ones first, so what they have is on top
-    return (all ?? []).filter((s) => `${s.id} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id)));
+    return (all ?? []).filter((s) => `${s.id} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => Number(had.has(b.id)) - Number(had.has(a.id)));
   };
   const listRows = () => (all?.length ? Math.min(MAX_ROWS, Math.max(shown().length, 1)) : 1);
 
