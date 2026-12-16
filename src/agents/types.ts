@@ -76,6 +76,8 @@ export interface Idea {
   pictures?: Picture[];
   /** The package this plan is for, when the owner handed one over. */
   handoff?: Handoff;
+  /** The folder the owner has open in the terminal (lgih): the work happens in it, not on a branch of its own. */
+  here?: boolean;
   /** A hand-off plan: what in the project it won't touch. */
   untouched?: string[];
   /** A hand-off plan: what only the owner can decide, each with the agent's suggestion. Approving the plan takes the suggestions. */

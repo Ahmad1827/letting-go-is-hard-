@@ -270,6 +270,7 @@ export class OfficeScene extends Phaser.Scene {
       this.crew.setModel(id, model);
       this.dirty = true;
     });
+    bus.on('project:here', (path: string) => this.crew.workHere?.(path));
     bus.on('agent:skills', ({ id, skills }: { id: string; skills: string[] }) => {
       this.crew.setSkills(id, skills);
       this.dirty = true;

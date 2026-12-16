@@ -213,7 +213,7 @@ const FOLLOW_UP = (text: string, idea: Idea) => `${text}
 
 (${OWNER} is talking to you about the job you finished here. For reference:
 ${jobBrief(idea)}
-Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new in a different project, don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
+Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
 
 const PITCH_FORMAT = `\`\`\`pitch
 {"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"], "size": "<small | medium | large>"}
@@ -345,6 +345,12 @@ Rules: only change files inside the current folder (reading and searching anywhe
 When you're done, reply with a short summary of what you changed and anything ${OWNER} should check.
 ${OWNER} may message you while you work; answer briefly and take it into account.`;
 
+/** Building in the folder the owner has open in the terminal: no branch of their own, nothing of the owner's disturbed. */
+const WORK_HERE_PROMPT = (name: string) => `You are ${name}, a software engineer in ${OWNER}'s office, building this in the folder ${OWNER} has open in the terminal: work in it directly, not on a branch of your own.
+Rules: change the files here directly and only inside this folder (reading and searching anywhere on the PC is fine); keep changes focused. ${OWNER} may have work of their own in progress here: never commit, push, stash, reset, check out, clean or switch branches, and don't undo or reformat anything you weren't asked to touch. Leave your changes uncommitted for ${OWNER} to look at, unless ${OWNER} asks you to commit (then use the repository's configured git user, never adding Co-Authored-By lines or mentioning Claude or AI).
+When you're done, reply with a short summary of what you changed and anything ${OWNER} should check.
+${OWNER} may message you while you work; answer briefly and take it into account.`;
+
 const MANAGER_WORK_PROMPT = (name: string, workers: string[], branch: string | null) => `You are ${name}, leading a team in ${OWNER}'s office: ${workers.join(', ')}. ${OWNER} approved the work below and you are in the project${branch ? ` on the team branch ${branch}` : ''}.
 How your team works:
 - Plan first, then hand each worker an independent piece by writing a block like this (one per assignment; you can assign more later):
@@ -464,6 +470,13 @@ export class RealCrew implements Crew {
   private windows = new Map<Pool, Record<string, UsageWindow>>();
   private teams = new Map<string, TeamState>();
   private line: string[] = [];
+  /** Folders the owner's terminal is in (lgih): work about one of them happens in it. */
+  private here = new Set<string>();
+
+  workHere(path: string) {
+    const p = path.trim().replace(/[\\/]+$/, '');
+    if (p) this.here.add(p);
+  }
 
   constructor(private readonly bridge: AgentBridge, private readonly hooks: CrewHooks) {
     bridge.onMessage((id, msg) => this.onMessage(id, msg));
@@ -774,7 +787,7 @@ export class RealCrew implements Crew {
       this.setPhase(s, 'work');
       this.note(agentId, `Picking "${s.idea.title}" back up`);
       this.emitNow(agentId, 'thinking', `Back on "${s.idea.title}"`);
-      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !s.idea.path, !!s.idea.handoff);
+      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : s.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !s.idea.path, !!s.idea.handoff);
       this.launch(agentId, { cwd: s.workCwd, system, prompt: `${jobBrief(s.idea)}\n\n${RESUME}`, mode: this.workMode(s.workMode) });
     } else if (phase === 'research' && s.parcel) {
       // reading a package when the office closed: read it again
@@ -1068,7 +1081,7 @@ export class RealCrew implements Crew {
       s.followUp = text;
       this.reopenJob(s);
       if (s.idea) message = content(FOLLOW_UP(text, s.idea), pictures);
-    } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && this.followUp(agentId, text, pictures)) return;
+    } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && !this.elsewhere(s, text) && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
       s.mail.push(says);
@@ -1134,6 +1147,12 @@ export class RealCrew implements Crew {
     if (team && s.role === 'manager' && !team.job && s.last?.job && s.last.team === team.id) team.job = s.last.job;
   }
 
+  /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
+  private elsewhere(s: Staff, text: string) {
+    const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
+    return !!about && s.last?.idea.path !== about;
+  }
+
   /** Free, and asked something: pick the finished job's conversation back up instead of starting from nothing. */
   private followUp(agentId: string, text: string, pictures: Picture[]) {
     const s = this.staff.get(agentId)!;
@@ -1153,7 +1172,7 @@ export class RealCrew implements Crew {
     s.resumeNext = !!last.session && last.session.cwd === last.cwd;
     this.reopenJob(s);
     const team = this.teamOf(s);
-    const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !last.idea.path);
+    const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : last.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !last.idea.path);
     this.emitNow(agentId, 'thinking', `About "${last.idea.title}"`);
     this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea), pictures), mode: this.workMode(last.mode) });
     return true;
@@ -1793,17 +1812,18 @@ export class RealCrew implements Crew {
     this.setPhase(s, 'work');
     s.idea = idea;
     s.permissions = [];
-    this.emitNow(agentId, 'running', `Setting up ${idea.path ? `branch ${idea.branch}` : `new project ${idea.project}`}`);
+    this.emitNow(agentId, 'running', `Setting up ${idea.here ? `in ${idea.path}` : idea.path ? `branch ${idea.branch}` : `new project ${idea.project}`}`);
     try {
-      const place = await this.bridge.prepareWork({ project: idea.project, projectPath: idea.path, branch: idea.branch, isNew: !idea.path });
-      idea.branch = place.branch ?? idea.branch;
+      // the terminal's folder: in it, as it is; anything else on a branch of its own (or a new project)
+      const place = await this.bridge.prepareWork({ project: idea.project, projectPath: idea.path, branch: idea.branch, isNew: !idea.path, inPlace: !!idea.here });
+      idea.branch = idea.here ? '' : place.branch ?? idea.branch;
       this.note(agentId, place.note);
       s.workCwd = place.cwd;
       s.workMode = place.mode;
       const fit = this.fitFor(s, idea);
       s.lighter = fit.lighter;
       if (fit.note) this.note(agentId, fit.note);
-      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -1966,7 +1986,7 @@ export class RealCrew implements Crew {
     const idea = s.idea;
     s.followUp = null;
     if (idea) s.last = { idea: { ...idea, pictures: undefined }, cwd: s.launchCwd, mode: s.lastCfg?.mode ?? 'default', session: s.session, team: s.team, job, summary, context: s.context };
-    this.emitNow(agentId, 'done', idea?.path ? `${idea.branch} is ready for review` : `${idea?.project} is ready`);
+    this.emitNow(agentId, 'done', idea?.here ? `Done in ${idea.path}` : idea?.path ? `${idea.branch} is ready for review` : `${idea?.project} is ready`);
     if (summary) this.note(agentId, `Summary: ${short(summary, 600)}`);
     if (this.background) {
       // nobody to pitch to: call it a day
@@ -2266,11 +2286,16 @@ export class RealCrew implements Crew {
     try {
       const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[]; size?: string; untouched?: string[]; decisions?: string[] };
       if (!raw.project || !raw.title) return null;
-      const known = this.projects.find((p) => p.name === raw.project);
+      // the terminal's folder, by its path or its name, comes before a project of the same name in the projects folder
+      const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+      const asked = raw.project.trim().replace(/[\\/]+$/, '');
+      const here = [...this.here].find((p) => p === asked) ?? [...this.here].find((p) => name(p) === asked);
+      const known = here ? null : this.projects.find((p) => p.name === raw.project);
       const team = this.teamOf(s);
       return {
-        project: raw.project,
-        path: known?.path ?? null,
+        project: here ? name(here) : raw.project,
+        path: here ?? known?.path ?? null,
+        ...(here ? { here: true } : {}),
         title: raw.title,
         summary: raw.summary ?? '',
         steps: Array.isArray(raw.steps) ? raw.steps.map(String) : [],

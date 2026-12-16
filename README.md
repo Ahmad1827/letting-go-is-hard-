@@ -427,13 +427,16 @@ it does on screen. `--no-start` (or `LETTING_GO_NO_START=1`) stops lgih starting
 
 **`lgih` on its own** is the office in your terminal: everyone's work streams past above where
 you type, each person in a colour of their own, and approvals, questions and pitches show the
-moment they wait for you. It's kept short: what they say (a few lines; `/log dana` has the
-rest), one line of steps each that updates as they work, errors, and the office's notes worth
-knowing. `/detail` shows everything (every step and what it gave back).
+moment they wait for you. It's kept short: what they say (whole and wrapped; past 30 lines
+Ctrl+O or `/more` shows the rest), one line of steps each that updates as they work, errors
+(Ctrl+O for the whole of one), and the office's notes worth knowing. `/detail` shows everything
+(every step and what it gave back).
 
 A status bar stays at the bottom: how many people, how many working, what's waiting for you,
-how much of the plan is used (and whether the office is slowing down), jobs shipped. Two small
-panels open above it, worked with the keyboard:
+how much of the plan is used (and whether the office is slowing down), jobs shipped. Above it,
+a line for each person working, Claude Code style: a spinner, what they're up to said a little
+sillier ("Dilly-dallying…", "Herding cats…"), how long they've been at it and this turn's tokens
+climbing. Two small panels open above those, worked with the keyboard:
 
 - **F2 (or `/people`)**: everyone, with their engine and model. ↑↓ chooses someone, ←→ changes
   their model, `e` their engine, `i` turns ideas on or off, `s` opens their skills, Enter talks
@@ -450,8 +453,13 @@ and add a test for it            plain text goes on to whoever you last talked t
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
 
-Tab completes names and commands, and the history is kept. Messages are about the project
-you're in (the folder `lgih` runs in, when it's a git repo or under the projects folder).
+Tab completes names and commands, and the history is kept.
+
+**Work happens in the folder you're in.** Messages are about the folder `lgih` runs in (any
+folder but your home folder or the projects folder itself), and a job about it is done right
+there, the way Claude Code works: files changed in place and left uncommitted for you to look
+at, nothing of yours committed, stashed or undone, no branch of its own. Anything else still
+gets its own branch in a worktree.
 
 **One-off commands** do the same for scripts: `lgih status`, `lgih log dana -f`, `lgih watch`,
 `lgih tell dana ...`, `lgih approve`, `lgih pitch approve`, `lgih team new Backend --manager

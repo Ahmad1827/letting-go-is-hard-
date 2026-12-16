@@ -6,13 +6,14 @@
 //   @dana @rick look at this        to both
 //   just text                       to whoever you last talked to (/to changes it)
 //   /approve, /pitch approve, ...   the same commands as lgih's, with a slash
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
-import { pickFree, parse, run, words } from './commands.mjs';
+import { folderHere, pickFree, parse, run, words } from './commands.mjs';
 import { c, needsYou, who } from './render.mjs';
 import { peoplePanel, skillsPanel } from './panels.mjs';
+import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
 
@@ -25,6 +26,7 @@ const HELP = `${c.bold('Talking')}
   /task <message>           a job for whoever is free (or someone new)
 ${c.bold('Seeing')}
   /status   /log <agent> [-n 40]   /watch <agent|team|all>   /detail (everything, or short again)
+  ctrl+o or /more [agent]   the last thing cut short (a very long message, an error), in full
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
@@ -36,7 +38,7 @@ ${c.bold('People')}
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
 
 export async function startConsole(office) {
@@ -66,7 +68,10 @@ export async function startConsole(office) {
     // first time
   }
 
-  const screen = createScreen({ bar: (w) => statusBar(state, w) });
+  /** This turn's tokens for each, as the office last said. */
+  const turns = new Map(first.agents.map((a) => [a.id, a.turn ?? 0]));
+  const live = createLive({ agents: () => state.agents, usage: () => turns });
+  const screen = createScreen({ bar: (w) => statusBar(state, w), live: () => live.lines() });
 
   const names = () => [...(latest?.agents() ?? []).map((a) => a.name.toLowerCase()), ...(latest?.teams() ?? []).map((t) => t.name.toLowerCase()), 'all'];
   const rl = readline.createInterface({
@@ -179,8 +184,27 @@ export async function startConsole(office) {
   };
   await watchAgain();
 
+  /** Keep the dock the size its lines need (someone started or stopped working), and the spinners turning. */
+  let shown = -1;
+  const sync = () => {
+    const n = live.busy().length;
+    if (n !== shown) {
+      shown = n;
+      screen.refresh();
+      if (!screen.panel) redraw();
+    } else screen.draw();
+  };
+  const spinner = setInterval(() => {
+    if (shown > 0 || live.busy().length) sync();
+  }, 120);
+  spinner.unref?.();
+
   // the bar's figures, as they change
   await office.listen((event, data) => {
+    if (event === 'usage') {
+      for (const u of data) turns.set(u.agent, u.turn);
+      return;
+    }
     if (event === 'agents') state.agents = data;
     else if (event === 'approvals') state.approvals = data;
     else if (event === 'pitch') state.pitch = data;
@@ -188,8 +212,7 @@ export async function startConsole(office) {
     else if (event === 'pace') state.pace = data;
     else if (event === 'autoapprove') state.autoApprove = data;
     else return;
-    if (screen.panel) screen.refresh();
-    else screen.draw();
+    sync();
   });
 
   console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
@@ -206,6 +229,7 @@ export async function startConsole(office) {
       if (screen.panel) return screen.panel.key(str, key ?? {});
       if (key?.name === 'f2') return openPeople();
       if (key?.name === 'f3') return openSkills();
+      if (key?.ctrl && key.name === 'o') return showMore();
     } catch (e) {
       return print(e instanceof Said ? c.red(e.message) : c.red(String(e?.stack ?? e)));
     }
@@ -225,6 +249,15 @@ export async function startConsole(office) {
     screen.end();
     process.exit(0);
   });
+
+  /** The last thing cut short (someone's, if named), whole. */
+  function showMore(name) {
+    const key = String(name ?? '').replace(/^@/, '').toLowerCase();
+    const all = latest?.cut() ?? [];
+    const item = [...all].reverse().find((x) => !key || x.name.toLowerCase().startsWith(key));
+    if (!item) return print(c.dim(key ? `Nothing of ${name}’s was cut short.` : 'Nothing was cut short: everything’s on screen.'));
+    print(`${who(item.name)} ${c.dim('(in full)')}\n${item.text.replace(/\r/g, '')}`);
+  }
 
   /** A message to someone, a few people, a team or everyone. */
   async function tell(to, text) {
@@ -256,6 +289,8 @@ export async function startConsole(office) {
           process.stdout.write('\x1b[2J\x1b[H');
           keyed.clear();
           return screen.draw();
+        case 'more':
+          return showMore(rest[0]);
         case 'people':
           return openPeople();
         case 'skills':
@@ -353,17 +388,12 @@ export async function startConsole(office) {
   process.exit(0);
 }
 
-/** The project the console was started in, when it looks like one: what messages are about. */
-let here;
-function projectHere(st) {
-  if (here !== undefined) return here || undefined;
-  const cwd = process.cwd();
-  const root = st.projectsRoot;
-  const inRoot = root && cwd !== root && cwd.startsWith(root + path.sep);
-  // a repo's .git is a folder, or a file in a worktree
-  here = inRoot || existsSync(path.join(cwd, '.git')) ? cwd : '';
-  return here || undefined;
-}
+/**
+ * The folder the console was started in: what messages are about, and where
+ * the work happens. Not the home folder, the drive's root or the projects
+ * folder itself: none of those is a project.
+ */
+const projectHere = (st) => folderHere(st.projectsRoot);
 
 
 /** Who works here, a line each: the console's opening. */

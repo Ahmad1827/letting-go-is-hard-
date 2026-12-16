@@ -6,6 +6,7 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
+import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
 import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
 
@@ -87,6 +88,8 @@ function summary(a: AgentView) {
     team: team?.name ?? null,
     role: a.role ?? null,
     tokens: a.usage?.tokens ?? 0,
+    /** This turn's tokens so far, climbing as they work. */
+    turn: a.usage?.turn ?? 0,
     needsYou: approvals.some((p) => p.id === a.id) || pitch?.id === a.id,
     pitch: a.status.pitch ? { title: a.status.pitch.title, project: a.status.pitch.project } : null,
     lastLine: a.term.length ? a.term[a.term.length - 1].n : -1,
@@ -122,7 +125,17 @@ function status() {
 }
 
 /** A message as the agent reads it: about the project the terminal is in, if it said. */
-const withProject = (text: string, project?: unknown) => (project ? `(This is about the project at ${String(project)}.)\n\n${text}` : text);
+/**
+ * A message as the agent reads it: about the folder the terminal is in, if it
+ * said. That folder is where the work happens (the office keeps it, see
+ * RealCrew.workHere): a pitch block names it by its full path.
+ */
+function withProject(text: string, project?: unknown) {
+  if (!project) return text;
+  const where = String(project);
+  bus.emit('project:here', where);
+  return `(This is about the project at ${where}, the folder ${OWNER} has open in the terminal. Work there, in that folder itself; in a pitch block, "project" is "${where}".)\n\n${text}`;
+}
 
 /** Wait for something the office does next, or give up. */
 function next<T>(event: string, pick: (...args: never[]) => T | undefined, ms: number): Promise<T | undefined> {
@@ -363,8 +376,20 @@ if (remote) {
   bus.on('term:entry', ({ id, name, entry }: { id: string; name: string; entry: TermEntry }) => remote.event('line', { agent: id, name, entry }));
   // the office's state changes often (a running token count): only what a terminal shows goes out, and only when it changes
   let last = '';
+  // the running token counts, for the terminal's live lines: at most about once a second, and only when they move
+  let lastUsage = '';
+  let usageTimer = 0;
+  const sendUsage = () => {
+    usageTimer = 0;
+    const now = agents.map((a) => ({ agent: a.id, turn: a.usage?.turn ?? 0, tokens: a.usage?.tokens ?? 0 }));
+    const key = JSON.stringify(now);
+    if (key === lastUsage) return;
+    lastUsage = key;
+    remote.event('usage', now);
+  };
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
+    if (!usageTimer) usageTimer = window.setTimeout(sendUsage, 800);
     const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine, a.model, a.skills, a.status.ideas]));
     if (now === last) return;
     last = now;

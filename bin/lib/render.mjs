@@ -134,3 +134,42 @@ export function pitchText(idea, { full = false } = {}) {
   if (!full) return `${head}\n    ${clip(idea.summary, width() - 8)}`;
   return [head, idea.summary, ...(idea.steps ?? []).map((s, i) => `  ${i + 1}. ${s}`)].join('\n');
 }
+
+/**
+ * Text wrapped at word boundaries to a width (a word longer than the line is
+ * broken), keeping its own line breaks and blank lines: what a whole message
+ * looks like in the terminal.
+ */
+export function wrap(text, width) {
+  const w = Math.max(10, width);
+  const out = [];
+  for (const raw of String(text ?? '').replace(/\r/g, '').split('\n')) {
+    const line = raw.replace(/\t/g, '  ').replace(/\s+$/, '');
+    if (!line) {
+      out.push('');
+      continue;
+    }
+    // keep the line's own indent (a list, code) on every row it wraps to
+    const indent = /^\s*/.exec(line)[0].slice(0, Math.floor(w / 3));
+    let row = '';
+    for (const word of line.trimStart().split(/ +/)) {
+      let rest = word;
+      while (rest.length > w - indent.length) {
+        if (row) out.push(indent + row);
+        row = '';
+        out.push(indent + rest.slice(0, w - indent.length));
+        rest = rest.slice(w - indent.length);
+      }
+      if (!rest) continue;
+      if (row && indent.length + row.length + 1 + rest.length > w) {
+        out.push(indent + row);
+        row = rest;
+      } else row = row ? `${row} ${rest}` : rest;
+    }
+    if (row) out.push(indent + row);
+  }
+  // no blank lines at either end
+  while (out.length && !out[0]) out.shift();
+  while (out.length && !out[out.length - 1]) out.pop();
+  return out;
+}
