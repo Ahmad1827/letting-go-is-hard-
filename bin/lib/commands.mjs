@@ -38,7 +38,7 @@ ${c.bold('People')}
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
-  lgih auto on|off                 approve pitches by themselves (let go)
+  lgih auto on|off                 approve everything they ask for by themselves (let go)
   lgih show                        bring the office window up
   lgih start                       start the office in the background (any command does, if needed)
   lgih quit [--finish]             close it (--finish: approved jobs finish first, in the background)
@@ -208,7 +208,7 @@ export async function run(office, cmd, rest, flags, print = console.log) {
       return out(flags, await call('pitches', { on: rest[0] === 'on' }), `${c.green('✓')} ${rest[0] === 'on' ? 'Pitches are on: what they’d start on waits for your OK.' : 'Pitches are off: they start straight away (anything waiting starts now).'}`);
     }
     case 'auto':
-      return out(flags, await call('autoapprove', { on: rest[0] !== 'off' }), `${c.green('✓')} Pitches are ${rest[0] === 'off' ? 'yours to approve' : 'approved by themselves'}.`);
+      return out(flags, await call('autoapprove', { on: rest[0] !== 'off' }), `${c.green('✓')} ${rest[0] === 'off' ? 'What they ask for is yours to approve.' : 'They approve what they ask for by themselves.'}`);
     case 'show':
       return out(flags, await call('show'), `${c.green('✓')} The office is up.`);
     case 'version':
