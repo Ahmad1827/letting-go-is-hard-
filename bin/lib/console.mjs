@@ -33,9 +33,12 @@ ${c.bold('Panels')}
 ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
-  /hire [--engine e] [--model m]   /hold /reopen /stop /fire <agent>   /team ...   /engines   /auto on|off
+  /hire [--engine e] [--model m]   /hold /reopen /stop /fire <agent>   /team (or /teams) ...   /engines   /auto on|off
   /pitches on|off   on: what they'd start on waits for your OK; off (the default): they start straight away
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
+
+/** Other words for a command. */
+const ALIAS = { teams: 'team' };
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
 const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
@@ -83,7 +86,7 @@ export async function startConsole(office) {
     escapeCodeTimeout: 50,
     completer(line) {
       const word = line.split(/\s+/).pop() ?? '';
-      const pool = word.startsWith('@') ? names().map((n) => `@${n}`) : word.startsWith('/') ? [...OWN, ...LGIH].map((x) => `/${x}`) : names();
+      const pool = word.startsWith('@') ? names().map((n) => `@${n}`) : word.startsWith('/') ? [...OWN, ...LGIH, ...Object.keys(ALIAS)].map((x) => `/${x}`) : names();
       const hits = pool.filter((x) => x.startsWith(word.toLowerCase()));
       return [hits.length ? hits : pool, word];
     },
@@ -276,8 +279,12 @@ export async function startConsole(office) {
   }
 
   async function handle(line) {
+    // "lgih team new ..." typed here, as it would be in a shell: run it, don't send it to someone as a message
+    const shell = /^lgih\s+(\S+)/.exec(line);
+    if (shell && [...OWN, ...LGIH, ...Object.keys(ALIAS)].includes(shell[1])) line = `/${line.replace(/^lgih\s+/, '')}`;
     if (line.startsWith('/')) {
-      const [cmd, ...rest] = words(line.slice(1));
+      const [typed, ...rest] = words(line.slice(1));
+      const cmd = ALIAS[typed] ?? typed;
       switch (cmd) {
         case 'help':
         case '?':
