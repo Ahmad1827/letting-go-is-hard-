@@ -177,7 +177,7 @@ export function skillsPanel(ui, agent) {
 
   const shown = () => {
     const q = filter.toLowerCase();
-    return (all ?? []).filter((s) => `${s.id} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => Number(had.has(b.id)) - Number(had.has(a.id)));
+    return (all ?? []).filter((s) => `${s.id} ${s.name} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => Number(had.has(b.id)) - Number(had.has(a.id)));
   };
   const listRows = () => (all?.length ? Math.min(MAX_ROWS, Math.max(shown().length, 1)) : 1);
 
