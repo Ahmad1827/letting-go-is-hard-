@@ -11,11 +11,15 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { app, dialog } from 'electron';
-import { engine, settings } from './settings.mjs';
+import { engine, poolOf, settings } from './settings.mjs';
+import { addSpend, overCap } from './spend.mjs';
 import { appsBrief } from './apps.mjs';
 import { pcBrief } from './pc.mjs';
 import { screenBrief } from './screen.mjs';
 import { catalog, forget, skillPrompt } from './skills.mjs';
+import { keyOf } from './keys.mjs';
+import { createCodexRunner } from './runners/codex.mjs';
+import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
  * Agents get every tool Claude Code has, every installed skill, and the MCP
@@ -82,6 +86,13 @@ function git(cwd, args) {
   });
 }
 
+/** The script each npm-installed harness runs, under the npm folder's node_modules. */
+const SCRIPTS = {
+  claude: ['@anthropic-ai', 'claude-code', 'cli.js'],
+  codex: ['@openai', 'codex', 'bin', 'codex.js'],
+  gemini: ['@google', 'gemini-cli', 'bundle', 'gemini.js'],
+};
+
 /**
  * Find the engine's program. A bare name is looked up on PATH, then where
  * Claude Code's installers put it, since apps started from the desktop don't
@@ -103,8 +114,8 @@ function resolveCommand(command) {
       const file = path.join(dir, command + ext);
       if (!existsSync(file)) continue;
       if (ext !== '.cmd') return { file, pre: [], env: {} };
-      const cli = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
-      if (existsSync(cli)) return { file: process.execPath, pre: [cli], env: { ELECTRON_RUN_AS_NODE: '1' } };
+      const script = path.join(dir, 'node_modules', ...(SCRIPTS[command] ?? SCRIPTS.claude));
+      if (existsSync(script)) return { file: process.execPath, pre: [script], env: { ELECTRON_RUN_AS_NODE: '1' } };
     }
   }
   return { file: command, pre: [], env: {} };
@@ -157,6 +168,9 @@ function turnTally() {
         return true;
       }
       if (e?.type === 'message_delta') {
+        // a provider behind the gateway only knows the input at the end, so it comes here too
+        const late = inputOf(e.usage);
+        if (late > input) input = context = late;
         // the call is over: its real output count replaces the estimate
         done += input + (e.usage?.output_tokens ?? output);
         input = output = chars = thinking = 0;
@@ -195,7 +209,9 @@ export function resetTime(text, now = new Date()) {
 
 /** A "successful" reply that is nothing but the notice. */
 const LIMIT_NOTICE = /^(?:claude ai usage limit reached|[\w\s-]{0,20}limit reached\s*(?:[∙·•|]|$)|you'?ve hit your (?:\w+ )?limit)/i;
-const SIGNED_OUT = /failed to authenticate|claude auth login|please run \/login|oauth token (has )?expired|not logged in|invalid api key/i;
+const SIGNED_OUT = /failed to authenticate|claude auth login|please run \/login|oauth token (has )?expired|not logged in|invalid api key|turned down the API key|has no API key yet/i;
+/** The gateway's word for the spending cap (see electron/gateway/server.mjs). */
+const SPEND_HIT = /spending cap reached/i;
 
 /** Keep only what the office needs from each stream-json event. */
 function slim(m) {
@@ -234,14 +250,18 @@ function slim(m) {
     // the plan's limit: an error, or a short reply that is only the notice; it may carry the reset time
     const limited = LIMIT_HIT.test(said) && (!!m.is_error || m.subtype !== 'success' || LIMIT_NOTICE.test(said.trim()));
     const resetsAt = limited ? Number(/\|(\d{10})\b/.exec(said)?.[1]) || resetTime(said) : undefined;
-    return { kind: 'result', ok: m.subtype === 'success' && !limited, text: m.result ?? '', cost: m.total_cost_usd ?? 0, tokens, signedOut, limited, resetsAt };
+    return { kind: 'result', ok: m.subtype === 'success' && !limited, text: m.result ?? '', cost: m.total_cost_usd ?? 0, tokens, signedOut, limited, spend: limited && SPEND_HIT.test(said), resetsAt };
   }
   // the plan's usage windows (5-hour, weekly), as fractions of the limit
   if (m.type === 'rate_limit_event') return { kind: 'limits', status: m.rate_limit_info?.status, windows: m.rate_limit_info?.unifiedWindows ?? {} };
   return null;
 }
 
-export function setupAgents(ipcMain, getWindow) {
+/**
+ * `gateway` runs engines set up for another provider (electron/gateway); its
+ * calls are priced there and reported with `spentBy`.
+ */
+export function setupAgents(ipcMain, getWindow, gateway) {
   const emit = (id, msg) => getWindow()?.webContents.send('agent:msg', id, msg);
 
   /**
@@ -257,13 +277,24 @@ export function setupAgents(ipcMain, getWindow) {
     warnedAt = Date.now();
     const win = getWindow();
     if (!win) return;
+    // another provider's key: nothing to sign in to, the key is fixed in Settings
+    if (eng.provider || eng.auth === 'key') {
+      await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Letting Go Is Hard',
+        message: `${eng.name} turned down its API key`,
+        detail: `Everyone working on ${eng.name} has been put on hold. Put a working key in Settings → engines, then reopen them.`,
+        buttons: ['OK'],
+      });
+      return;
+    }
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
       title: 'Letting Go Is Hard',
       message: `${eng.name} is signed out`,
       detail:
-        "Its login ran out, so the agents can't do anything and have been put on hold.\n\n" +
-        'Click "Sign in": your browser opens a Claude page, you click Authorize there, and everyone goes back to work by themselves.',
+        `Its login ran out, so the agents on it can't do anything and have been put on hold.\n\n` +
+        `Click "Sign in": your browser opens ${eng.runner === 'codex' ? 'a ChatGPT' : eng.runner === 'gemini' ? 'a Google' : 'a Claude'} page, you approve it there, and everyone goes back to work by themselves.`,
       buttons: ['Sign in', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -276,11 +307,12 @@ export function setupAgents(ipcMain, getWindow) {
     if (signingIn) return;
     signingIn = true;
     const launch = launchOf(eng);
-    const { ok, error } = await new Promise((done) => {
+    // Gemini CLI signs in through its own protocol; Codex with `codex login`, Claude Code with `claude auth login`
+    const { ok, error } = eng.runner === 'gemini' ? await signInGemini(launch) : await new Promise((done) => {
       let out = '';
       let p;
       try {
-        p = spawn(launch.file, [...launch.pre, 'auth', 'login'], { cwd: launch.cwd, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        p = spawn(launch.file, [...launch.pre, ...(eng.runner === 'codex' ? ['login'] : ['auth', 'login'])], { cwd: launch.cwd, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (e) {
         return done({ ok: false, error: e.message });
       }
@@ -304,7 +336,7 @@ export function setupAgents(ipcMain, getWindow) {
     warnedAt = 0;
     const win = getWindow();
     if (ok) {
-      emit('*', { kind: 'signedIn' });
+      emit('*', { kind: 'signedIn', engine: eng.id });
       return;
     }
     if (!win) return;
@@ -320,17 +352,49 @@ export function setupAgents(ipcMain, getWindow) {
     if (response === 0) void signIn(eng);
   }
 
-  /** How to run an engine, and where to look when asking it about itself. */
-  function launchOf(eng) {
+  /** How to run an engine (for `agent`, whose calls a provider's are put down to), and where to look when asking it about itself. */
+  function launchOf(eng, agent) {
     const cmd = resolveCommand(eng.command);
     const root = settings().projectsRoot;
-    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env }, cwd: existsSync(root) ? root : os.homedir() };
+    const via = eng.provider ? gateway.envFor(eng, agent) : {};
+    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env, ...via }, cwd: existsSync(root) ? root : os.homedir() };
   }
 
-  /** (Re)start an agent's Claude Code session. */
+  /**
+   * Over the spending cap: an engine paid by the token doesn't start. (The
+   * gateway refuses a provider's calls by itself; Claude on an API key is
+   * stopped here, and by the pacer before it gets this far.)
+   */
+  function capped(eng) {
+    if (poolOf(eng) !== 'metered') return null;
+    return overCap(settings().spendCap);
+  }
+
+  /**
+   * Codex and Gemini CLI: each agent on them runs in that harness, and the
+   * office hears the same events from it as from Claude Code.
+   */
+  const runnerHooks = {
+    key: keyOf,
+    spend: (engineId, model, usd) => {
+      if (poolOf(engine(engineId)) === 'metered') addSpend(engineId, model, usd);
+    },
+    signedOut: (eng) => void signedOut(eng),
+    hashOf,
+    briefOf,
+    rememberBrief,
+  };
+  const runners = { codex: createCodexRunner({ emit, hooks: runnerHooks }), gemini: createGeminiRunner({ emit, hooks: runnerHooks }) };
+
+  /** (Re)start an agent's session, in Claude Code or the engine's own harness. */
   async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents }) {
     const eng = engine(engineId);
     stop(id);
+    const over = capped(eng);
+    if (over) {
+      queueMicrotask(() => emit(id, { kind: 'result', ok: false, text: `Spending cap reached: ${over.message}`, cost: 0, tokens: 0, limited: true, spend: true, resetsAt: over.resetsAt }));
+      return;
+    }
     // their folder is gone (a merged job's worktree): the projects folder will do, in a new conversation
     if (anywhere && cwd && !existsSync(cwd)) {
       cwd = '';
@@ -353,8 +417,14 @@ export function setupAgents(ipcMain, getWindow) {
       queueMicrotask(() => emit(id, { kind: 'exit', code: -1, error: `The folder ${dir} doesn't exist. Pick your projects folder in Start > Settings.` }));
       return;
     }
+    // Codex or Gemini CLI: their own harness, told the same things (skills are Claude Code's, so they're left out)
+    if (eng.runner) {
+      const brief = lean ? system : [system, pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
+      return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents }, eng, launchOf(eng, id));
+    }
     // messages sent while the skills are being looked up wait here until the process exists
-    const entry = { p: null, closed: false, pending: [] };
+    // cost: what this run has cost so far (Claude Code counts it per run); byModel: Claude Code's own count, to tell what's new
+    const entry = { p: null, closed: false, pending: [], eng, cost: 0, byModel: {} };
     procs.set(id, entry);
     // every skill is theirs; the ones picked for them are named as their go-to ones
     // lean (looking around for an idea): no MCP servers, subagents, skills or web, so a pitch stays cheap
@@ -366,7 +436,7 @@ export function setupAgents(ipcMain, getWindow) {
     // lean, or the pace leaves them out: none of the owner's MCP servers (their instructions and tools go with every step)
     if (lean || noMcp) args.push('--strict-mcp-config');
     args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
-    const launch = launchOf(eng);
+    const launch = launchOf(eng, id);
     const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env: launch.env, windowsHide: true });
     entry.p = p;
     // text pieces are gathered for a moment and sent together; anything else sends them first, so order holds
@@ -407,7 +477,10 @@ export function setupAgents(ipcMain, getWindow) {
       }
       const out = slim(m);
       if (!out) return;
-      if (out.kind === 'result') out.context = context;
+      if (out.kind === 'result') {
+        out.context = context;
+        out.cost = costOf(entry, m);
+      }
       if (out.kind === 'result' && out.signedOut) void signedOut(eng);
       if (out.kind === 'delta') {
         text += out.text;
@@ -431,6 +504,23 @@ export function setupAgents(ipcMain, getWindow) {
       emit(id, { kind: 'exit', code, error, signedOut: out });
     });
     for (const line of entry.pending.splice(0)) p.stdin.write(line);
+  }
+
+  /**
+   * What the run has cost so far. A provider's calls are priced by the gateway
+   * (Claude Code would guess at Claude's prices); a Claude engine's come from
+   * Claude Code, and on an API key what's new goes on the spending count.
+   */
+  function costOf(entry, m) {
+    if (entry.eng.provider) return entry.cost;
+    const metered = poolOf(entry.eng) === 'metered';
+    for (const [model, u] of Object.entries(m.modelUsage ?? {})) {
+      const was = entry.byModel[model] ?? 0;
+      const now = u?.costUSD ?? 0;
+      if (now > was && metered) addSpend(entry.eng.id, model, now - was);
+      entry.byModel[model] = Math.max(was, now);
+    }
+    return m.total_cost_usd ?? 0;
   }
 
   function write(id, obj) {
@@ -458,11 +548,17 @@ export function setupAgents(ipcMain, getWindow) {
     write(id, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `Not supported here: ${r.subtype}` } });
   }
 
+  /** The harness running this agent, when it isn't Claude Code. */
+  const runnerOf = (id) => Object.values(runners).find((r) => r.has(id));
+
   function send(id, text) {
+    const r = runnerOf(id);
+    if (r) return r.send(id, text);
     write(id, { type: 'user', message: { role: 'user', content: text } });
   }
 
   function stop(id) {
+    for (const r of Object.values(runners)) r.stop(id);
     const e = procs.get(id);
     if (!e) return;
     e.closed = true;
@@ -521,17 +617,30 @@ export function setupAgents(ipcMain, getWindow) {
 
   ipcMain.handle('agent:start', (_e, id, cfg) => start(id, cfg));
   ipcMain.on('agent:send', (_e, id, text) => send(id, text));
-  ipcMain.on('agent:model', (_e, id, model) => write(id, { type: 'control_request', request_id: `model-${Date.now()}`, request: { subtype: 'set_model', model } }));
-  ipcMain.on('agent:interrupt', (_e, id) => write(id, { type: 'control_request', request_id: `int-${Date.now()}`, request: { subtype: 'interrupt' } }));
+  ipcMain.on('agent:model', (_e, id, model) => {
+    const r = runnerOf(id);
+    if (r) return r.setModel(id, model);
+    write(id, { type: 'control_request', request_id: `model-${Date.now()}`, request: { subtype: 'set_model', model } });
+  });
+  ipcMain.on('agent:interrupt', (_e, id) => {
+    const r = runnerOf(id);
+    if (r) return r.interrupt(id);
+    write(id, { type: 'control_request', request_id: `int-${Date.now()}`, request: { subtype: 'interrupt' } });
+  });
   ipcMain.on('agent:stop', (_e, id) => stop(id));
-  ipcMain.on('agent:answer', (_e, id, requestId, allow, input, message) =>
+  ipcMain.on('agent:answer', (_e, id, requestId, allow, input, message) => {
+    const r = runnerOf(id);
+    if (r) return r.answer(id, requestId, allow, input, message);
     write(id, {
       type: 'control_response',
       response: { subtype: 'success', request_id: requestId, response: allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || 'Denied' } },
-    }));
+    });
+  });
   ipcMain.handle('work:prepare', (_e, req) => prepareWork(req));
   ipcMain.handle('skills:list', async (_e, engineId) => {
     const eng = engine(engineId);
+    // Claude Code's skills and plugins: another harness has its own
+    if (eng.runner) return { skills: [] };
     try {
       return { skills: (await catalog(eng.id, launchOf(eng), { fresh: true })).skills };
     } catch (e) {
@@ -560,5 +669,21 @@ export function setupAgents(ipcMain, getWindow) {
     });
   });
 
-  return { stopAll: () => [...procs.keys()].forEach(stop) };
+  return {
+    stopAll: () => {
+      [...procs.keys()].forEach(stop);
+      for (const r of Object.values(runners)) r.stopAll();
+    },
+    launchOf,
+    /** Sign the engine's harness in from Settings; resolves when it's done. */
+    signIn: async (eng) => {
+      await signIn(eng);
+      return { ok: true };
+    },
+    /** A call through the gateway was priced: it goes on that agent's run. */
+    spentBy(agent, usd) {
+      const e = procs.get(agent);
+      if (e && usd > 0) e.cost += usd;
+    },
+  };
 }
