@@ -77,7 +77,7 @@ what the pacer is doing and until when, and where the last 7 days' usage went, b
 and by model.
 
 **The spending cap** (*Pace & usage*, a daily and a monthly amount in dollars) is for engines paid
-by the token: anything on an API key (Claude, Codex, Gemini CLI) and the gateway's providers (below). The pacer treats it like a plan's
+by the token: anything on an API key (Claude, Codex, Antigravity, Gemini CLI) and the gateway's providers (below). The pacer treats it like a plan's
 window: *pause before a limit* slows down at 80% of it and puts whoever is working on hold at 90%,
 *spread evenly* spreads it over the day and the month. Past the cap nothing more is spent: the
 gateway refuses another provider's calls and a Claude engine on an API key isn't started, and
@@ -262,14 +262,20 @@ in and whose models it runs on. Claude Code on your plan is built in; *Add engin
 | Engine | Runs in | Paid by |
 |---|---|---|
 | **Codex** (OpenAI) | OpenAI's own agent, `codex app-server` | your ChatGPT plan (default), or an OpenAI API key |
-| **Gemini CLI** (Google) | Google's own agent, `gemini --acp` | your Google account (default), or a Gemini API key |
-| Claude Code, another account | Claude Code (`CLAUDE_CONFIG_DIR`) | that account's plan |
+| **Antigravity** (Google) | Google's own agent, `agy acp` | your Google account, free or on a Google AI plan (default), or a Gemini API key |
+| Gemini CLI (Google) | Google's older agent, `gemini --acp` | a Gemini API key, or a work account with Code Assist Standard or Enterprise |
+| Claude Code, another account | Claude Code, on a login of its own | that account's plan |
 | OpenRouter, DeepSeek, Ollama, any OpenAI-compatible API | Claude Code, through a gateway in the app | the token (Ollama and other local models: free) |
 
-GPT and Gemini work best in the harnesses they were trained for, so Codex and Gemini CLI run them
-with their own tools and instructions; install them with `npm install -g @openai/codex` and
-`npm install -g @google/gemini-cli`. On the plan, *Sign in* runs their own login (the browser
-opens). On a key, the key is kept encrypted by the app (Electron's safeStorage; on Linux without a
+GPT and Gemini work best in the harnesses they were made for, so Codex and Antigravity run them
+with their own tools and instructions. Install Codex with `npm install -g @openai/codex`, and
+Antigravity with `curl -fsSL https://antigravity.google/cli/install.sh | bash` (on Windows, in
+PowerShell: `irm https://antigravity.google/cli/install.ps1 | iex`). Since June 2026 Google no
+longer lets personal accounts sign in to Gemini CLI; Antigravity is how they use Gemini now, and
+Google allows running it from another app this way. The office's instructions go into
+Antigravity's system prompt, and until a job is approved every file it would write is asked
+about first, like Claude Code's (its own default lets it write inside the project without asking).
+On the plan, *Sign in* runs their own login (the browser opens). On a key, the key is kept encrypted by the app (Electron's safeStorage; on Linux without a
 keyring it is only obscured, and Settings says so), never written into their own settings, and
 every call is priced for the spending cap.
 
@@ -281,18 +287,26 @@ them, since they're what the spending cap counts. *Test* checks it starts, is si
 key works) and offers the models picked.
 
 **Mixed teams:** everyone works together whatever they run on. A team can have a Codex manager
-with a Gemini CLI worker and a Claude Code worker: the manager hands out pieces with assign
+with an Antigravity worker and a Claude Code worker: the manager hands out pieces with assign
 blocks, each worker builds theirs on their own branch, and the reports come back to the manager to
 merge, the same as an all-Claude team. They share the office's instructions and your MCP servers
 (the ones set up for Claude Code), and each harness is told about its own tools. Claude Code's
-skills and plugins stay with Claude Code; an agent in Codex or Gemini CLI asks you things in plain
+skills and plugins stay with Claude Code; an agent in Codex or Antigravity asks you things in plain
 words instead of a question box.
 
 Each plan is watched on its own: Claude's windows hold the people on Claude, a ChatGPT plan's
-5-hour and weekly windows (shown in the usage panel) hold the people on Codex, a Google account's
-daily quota holds the people on Gemini CLI until it starts over (midnight in California), and the
-spending cap holds the people on a key. A harness that's signed out, or a key that's turned down,
-holds only the agents on that engine.
+windows (5-hour and weekly, or 30 days on the free plan) hold the people on Codex, a Google
+account's quota (weekly on Google AI Plus and up, read with `agy usage`) holds the people on
+Antigravity, and the spending cap holds the people on a key. All of them show in the usage panel.
+A harness that's signed out, or a key that's turned down, holds only the agents on that engine.
+
+**More than one account:** an engine on a plan can use the login on this computer or a *login of
+its own* (Settings → the engine → *Login*), which the app keeps for that engine alone: sign in
+there with the other account. Each account is its own pool, so a second Claude, ChatGPT or Google
+account has its own section in the usage panel and is paced on its own, holding only the people
+on it. (A Claude Code engine can also be pointed at a Claude Code folder with `CLAUDE_CONFIG_DIR`.)
+Use accounts that are yours: the providers' terms are for one person per subscription and don't
+allow getting around their limits.
 
 The **gateway** (for OpenRouter, DeepSeek, Ollama and other OpenAI-compatible APIs, which have no
 agent of their own) sits between Claude Code and the provider, translating Anthropic's Messages API
@@ -399,7 +413,7 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 - `electron/keys.mjs`: providers' API keys, encrypted.
 - `electron/spend.mjs`: money spent on engines paid by the token, and the spending cap.
 - `scripts/gateway-check.mjs`: runs the real Claude Code through the gateway against stand-in providers (`node scripts/gateway-check.mjs`).
-- `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `gemini.mjs` (Gemini CLI's ACP mode), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices).
+- `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `acp.mjs` (the Agent Client Protocol, shared by `antigravity.mjs` and `gemini.mjs`), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices, an engine's own login folder).
 - `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.
 - `electron/projects.mjs`, `electron/preload.cjs`: read-only scan of the projects folder, exposed to the page.
