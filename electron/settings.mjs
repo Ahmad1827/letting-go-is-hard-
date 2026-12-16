@@ -20,8 +20,10 @@ const CLAUDE_MODELS = [
 
 /**
  * An engine is a Claude Code-compatible command line: the binary, extra
- * environment variables (e.g. ANTHROPIC_BASE_URL to reach another LLM, or
- * CLAUDE_CONFIG_DIR for another account) and the models it offers.
+ * environment variables (e.g. CLAUDE_CONFIG_DIR for another account) and the
+ * models it offers. An engine with a `provider` runs Claude Code on another
+ * provider's models through the gateway (electron/gateway), with `tiers`
+ * naming its light, main and large models and each model's price.
  */
 export const BUILT_IN = { id: 'claude-code', name: 'Claude Code', command: process.env.CLAUDE_BIN || 'claude', env: {}, models: CLAUDE_MODELS };
 
@@ -56,6 +58,8 @@ const DEFAULTS = {
   routing: true,
   largeModel: '',
   pacer: 'guard',
+  /** Most to spend on engines paid by the token, in USD a day and a month (0 = no limit). */
+  spendCap: { day: 0, month: 0 },
 };
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -113,6 +117,21 @@ export async function saveSettings(next) {
 
 export function engine(id) {
   return current.engines.find((e) => e.id === id) ?? current.engines.find((e) => e.id === current.defaultEngine) ?? BUILT_IN;
+}
+
+/**
+ * Who pays for an engine's work: 'plan' (the Claude subscription, watched by
+ * its usage windows), 'chatgpt' (Codex on a ChatGPT plan), 'google' (Gemini CLI
+ * on a Google account), 'metered' (paid by the token: a provider, any of them on
+ * an API key) or 'free' (a model on this computer). src/agents/pools.ts has the same rule.
+ */
+export function poolOf(eng, s = settings()) {
+  if (eng.provider) return eng.provider.local ? 'free' : 'metered';
+  // Codex on a ChatGPT plan, Gemini CLI on a Google account: each plan watched on its own
+  if (eng.runner) return eng.auth === 'key' ? 'metered' : eng.runner === 'codex' ? 'chatgpt' : 'google';
+  const env = eng.env ?? {};
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_BASE_URL) return 'metered';
+  return s.plan === 'api' ? 'metered' : 'plan';
 }
 
 /** Check an engine starts: runs `<command> --version` with its environment. */
