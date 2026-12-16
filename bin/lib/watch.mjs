@@ -2,7 +2,10 @@
 // starts or finishes what, and anything that's waiting for you, each agent in a
 // colour of their own. `lgih watch` prints it; the console (console.mjs) prints
 // it above where you type.
-import { askText, c, clip, pitchText, termLine, who, width } from './render.mjs';
+import { askText, c, clip, pitchText, termLine, who, width, wrap } from './render.mjs';
+
+/** A message longer than this many rows is cut, with Ctrl+O for the rest. */
+const MAX_ROWS = 30;
 
 /** The office's own notes worth seeing in a short stream. */
 const WORTH = /ready for review|merged|shipped|hold|stopped|signed out|limit|failed|error|couldn/i;
@@ -33,6 +36,12 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
   /** Steps since each last said something, for the one line of steps (a new line after they speak). */
   const steps = new Map();
   const turns = new Map();
+  /** What was cut short, newest last, for Ctrl+O (and /more) to show in full. */
+  const cut = [];
+  const keepCut = (name, text) => {
+    cut.push({ name, text: String(text ?? '') });
+    if (cut.length > 50) cut.shift();
+  };
 
   function short(data) {
     const e = data.entry;
@@ -49,10 +58,14 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
       case 'text': {
         steps.delete(data.agent);
         turns.set(data.agent, (turns.get(data.agent) ?? 0) + 1);
-        const said = String(e.text ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+        // what they say, whole and wrapped (a very long one is cut, the rest a key away)
+        const said = wrap(e.text, w);
         if (!said.length) return;
-        const keep = said.slice(0, 3).map((l) => clip(l, w));
-        if (said.length > 3) keep.push(c.dim(`… /log ${data.name.toLowerCase()} for the rest`));
+        const keep = said.slice(0, MAX_ROWS);
+        if (said.length > MAX_ROWS) {
+          keepCut(data.name, e.text);
+          keep.push(c.dim(`… ${said.length - MAX_ROWS} more lines: ctrl+o shows it all`));
+        }
         print(keep.map((l, i) => (i ? ' '.repeat(10) : head) + l).join('\n'));
         return;
       }
@@ -114,5 +127,5 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
       default:
     }
   });
-  return { stop, status, teams: () => teams, agents: () => agents };
+  return { stop, status, teams: () => teams, agents: () => agents, cut: () => cut };
 }
