@@ -714,6 +714,13 @@ function initSettings() {
       w.hide();
     };
     const terminalBox = terminalSection(draft);
+    // pitches: off unless ticked (an office saved before this setting existed is off too)
+    const pitchBox = el('input');
+    pitchBox.type = 'checkbox';
+    pitchBox.checked = draft.pitches === true;
+    pitchBox.onchange = () => (draft.pitches = pitchBox.checked);
+    const pitchRow = el('label', 'check');
+    pitchRow.append(pitchBox, 'Ask me before they start: what someone would start on is pitched to me first');
     form.append(
       el('h4', undefined, 'Projects'),
       el('label', undefined, 'Folder whose sub-folders are your projects'),
@@ -731,6 +738,8 @@ function initSettings() {
         ['full', 'Full access (bypass permissions): nothing is checked or asked. Agents can do anything on this PC, deleting files included'],
       ], (v) => (draft.approvals = v)),
       el('p', 'hint', 'Whichever you pick, researching agents only read, and questions and plugin installs always come to you.'),
+      pitchRow,
+      el('p', 'hint', 'Unticked (the default), there are no pitches: whatever you ask for, a colleague passes on, a package’s plan or (with “Come up with ideas” ticked) their own idea, they start on it straight away. Ticked, it waits in line for your OK.'),
       el('h4', undefined, 'Theme'),
       themeBox,
       el('p', 'hint', 'Applies straight away to the office, its panels and every terminal. Also: the theme button in the terminal view, or /theme in any terminal.'),
