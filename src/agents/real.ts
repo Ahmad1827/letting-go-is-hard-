@@ -1496,11 +1496,29 @@ export class RealCrew implements Crew {
         // the owner's request passed on: only if the owner did just ask them something
         const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
         if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
-        for (const id of targets) (asked ? this.relay(agentId, id, raw.text, asked) : this.deliver(agentId, id, raw.text, raw.fyi === true));
+        for (const id of targets) {
+          if (asked) this.relay(agentId, id, raw.text, asked);
+          else if (this.handsOut(agentId, id)) {
+            // a manager telling a worker with nothing to do is asking them to do it: a tell never starts anyone, a task does
+            const w = this.staff.get(id)!;
+            this.note(agentId, `(told ${w.name}, who had no task: handed it to them as one)`);
+            void this.assign(team!, id, raw.text);
+            this.send(agentId, `(Office note: ${w.name} had no task, so your message went to them as one and they're starting on it now. Next time hand work out with an assign block: a tell to a worker with no task wakes nobody.)`);
+          } else this.deliver(agentId, id, raw.text, raw.fyi === true);
+        }
       } catch {
         this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
       }
     }
+  }
+
+  /** A manager with a job on talking to one of their own workers who has no task, isn't held and isn't gone home. */
+  private handsOut(fromId: string, toId: string) {
+    const me = this.staff.get(fromId);
+    const w = this.staff.get(toId);
+    const team = me && this.teamOf(me);
+    if (!me || !w || !team?.job || me.role !== 'manager' || team.manager !== fromId) return false;
+    return team.workers.includes(toId) && !w.assignment && !w.held && w.phase !== 'home';
   }
 
   /** They asked for a plugin to be installed. */
