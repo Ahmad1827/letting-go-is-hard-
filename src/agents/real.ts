@@ -345,6 +345,12 @@ Rules: only change files inside the current folder (reading and searching anywhe
 When you're done, reply with a short summary of what you changed and anything ${OWNER} should check.
 ${OWNER} may message you while you work; answer briefly and take it into account.`;
 
+/** Building in the folder the owner has open in the terminal: no branch of their own, nothing of the owner's disturbed. */
+const WORK_HERE_PROMPT = (name: string) => `You are ${name}, a software engineer in ${OWNER}'s office, building this in the folder ${OWNER} has open in the terminal: work in it directly, not on a branch of your own.
+Rules: change the files here directly and only inside this folder (reading and searching anywhere on the PC is fine); keep changes focused. ${OWNER} may have work of their own in progress here: never commit, push, stash, reset, check out, clean or switch branches, and don't undo or reformat anything you weren't asked to touch. Leave your changes uncommitted for ${OWNER} to look at, unless ${OWNER} asks you to commit (then use the repository's configured git user, never adding Co-Authored-By lines or mentioning Claude or AI).
+When you're done, reply with a short summary of what you changed and anything ${OWNER} should check.
+${OWNER} may message you while you work; answer briefly and take it into account.`;
+
 const MANAGER_WORK_PROMPT = (name: string, workers: string[], branch: string | null) => `You are ${name}, leading a team in ${OWNER}'s office: ${workers.join(', ')}. ${OWNER} approved the work below and you are in the project${branch ? ` on the team branch ${branch}` : ''}.
 How your team works:
 - Plan first, then hand each worker an independent piece by writing a block like this (one per assignment; you can assign more later):
@@ -1800,17 +1806,18 @@ export class RealCrew implements Crew {
     this.setPhase(s, 'work');
     s.idea = idea;
     s.permissions = [];
-    this.emitNow(agentId, 'running', `Setting up ${idea.path ? `branch ${idea.branch}` : `new project ${idea.project}`}`);
+    this.emitNow(agentId, 'running', `Setting up ${idea.here ? `in ${idea.path}` : idea.path ? `branch ${idea.branch}` : `new project ${idea.project}`}`);
     try {
-      const place = await this.bridge.prepareWork({ project: idea.project, projectPath: idea.path, branch: idea.branch, isNew: !idea.path });
-      idea.branch = place.branch ?? idea.branch;
+      // the terminal's folder: in it, as it is; anything else on a branch of its own (or a new project)
+      const place = await this.bridge.prepareWork({ project: idea.project, projectPath: idea.path, branch: idea.branch, isNew: !idea.path, inPlace: !!idea.here });
+      idea.branch = idea.here ? '' : place.branch ?? idea.branch;
       this.note(agentId, place.note);
       s.workCwd = place.cwd;
       s.workMode = place.mode;
       const fit = this.fitFor(s, idea);
       s.lighter = fit.lighter;
       if (fit.note) this.note(agentId, fit.note);
-      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: WORK_PROMPT(s.name, !idea.path, !!idea.handoff) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -1973,7 +1980,7 @@ export class RealCrew implements Crew {
     const idea = s.idea;
     s.followUp = null;
     if (idea) s.last = { idea: { ...idea, pictures: undefined }, cwd: s.launchCwd, mode: s.lastCfg?.mode ?? 'default', session: s.session, team: s.team, job, summary, context: s.context };
-    this.emitNow(agentId, 'done', idea?.path ? `${idea.branch} is ready for review` : `${idea?.project} is ready`);
+    this.emitNow(agentId, 'done', idea?.here ? `Done in ${idea.path}` : idea?.path ? `${idea.branch} is ready for review` : `${idea?.project} is ready`);
     if (summary) this.note(agentId, `Summary: ${short(summary, 600)}`);
     if (this.background) {
       // nobody to pitch to: call it a day
