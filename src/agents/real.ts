@@ -154,6 +154,8 @@ interface Staff {
   chatting?: string | null;
   /** Answering a colleague's message while free (their name): a pitch from that still goes to the owner. */
   asker?: string | null;
+  /** What the owner last said to them, and when: a colleague they pass it on to does it as the owner's own request. */
+  ownerAsk?: { text: string; at: number } | null;
   /** An approved job whose folder couldn't be set up: the next message tries it again. */
   stuck?: Idea | null;
   /** Answering the owner about that finished job, not doing a new one: what they asked. */
@@ -1025,6 +1027,8 @@ export class RealCrew implements Crew {
     if (!s) return;
     // just restored and not back yet: this is what they come back to (resume() would start over on top of it)
     if (this.returning.delete(agentId)) this.note(agentId, 'Back at the office');
+    // what the owner said to them (not what came through someone): theirs to pass on
+    s.ownerAsk = via ? null : { text, at: Date.now() };
     const shown = via ? { label: `${via.from} for ${OWNER}: ${via.text}`, line: { k: 'user' as const, from: via.from, text: via.text } } : { label: `${OWNER}: ${text}`, line: { k: 'user' as const, text } };
     const says = via ? text : `${OWNER} says: ${text}`;
     // talking to someone with a pitch waiting means "not that, do this instead"
