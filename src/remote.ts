@@ -290,7 +290,16 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     return { autoApprove: !!p.on };
   },
   engines() {
-    return (settings?.engines ?? []).map((e) => ({ id: e.id, name: e.name, harness: harnessName(e), default: e.id === settings?.defaultEngine, models: e.models.filter((m) => m.id).map((m) => m.id) }));
+    return (settings?.engines ?? []).map((e) => ({
+      id: e.id,
+      name: e.name,
+      harness: harnessName(e),
+      default: e.id === settings?.defaultEngine,
+      models: e.models.filter((m) => m.id).map((m) => m.id),
+      labels: Object.fromEntries(e.models.filter((m) => m.id).map((m) => [m.id, m.label])),
+      // Claude Code's skills and plugins: another harness has none to pick from
+      skills: !e.runner,
+    }));
   },
 };
 
