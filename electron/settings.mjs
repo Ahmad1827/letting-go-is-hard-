@@ -123,15 +123,25 @@ export function engine(id) {
  * Who pays for an engine's work: 'plan' (the Claude subscription, watched by
  * its usage windows), 'chatgpt' (Codex on a ChatGPT plan), 'google' (Antigravity
  * on a Google account), 'metered' (paid by the token: a provider, any of them on
- * an API key) or 'free' (a model on this computer). src/agents/pools.ts has the same rule.
+ * an API key) or 'free' (a model on this computer). A plan on another account
+ * than the login on this computer says which ('plan@<folder>', 'chatgpt@<engine>'),
+ * so each account is watched on its own. src/agents/pools.ts has the same rule.
  */
 export function poolOf(eng, s = settings()) {
   if (eng.provider) return eng.provider.local ? 'free' : 'metered';
-  // Codex on a ChatGPT plan, Antigravity (or Gemini CLI) on a Google account: each plan watched on its own
-  if (eng.runner) return eng.auth === 'key' ? 'metered' : eng.runner === 'codex' ? 'chatgpt' : 'google';
+  if (eng.runner) {
+    if (eng.auth === 'key') return 'metered';
+    const kind = eng.runner === 'codex' ? 'chatgpt' : 'google';
+    return eng.ownLogin ? `${kind}@${eng.id}` : kind;
+  }
   const env = eng.env ?? {};
   if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_BASE_URL) return 'metered';
-  return s.plan === 'api' ? 'metered' : 'plan';
+  if (s.plan === 'api') return 'metered';
+  if (eng.ownLogin) return `plan@${eng.id}`;
+  const folder = (dir) => (dir ?? '').trim().replace(/[\\/]+$/, '');
+  const main = folder(s.engines.find((e) => e.id === s.defaultEngine)?.env?.CLAUDE_CONFIG_DIR);
+  const dir = folder(env.CLAUDE_CONFIG_DIR);
+  return dir === main ? 'plan' : `plan@${dir || '~'}`;
 }
 
 /** Check an engine starts: runs `<command> --version` with its environment. */

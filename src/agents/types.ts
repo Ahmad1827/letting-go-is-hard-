@@ -183,6 +183,8 @@ export interface EngineConfig {
   runner?: 'codex' | 'antigravity' | 'gemini';
   /** A harness's login: its plan (a ChatGPT plan, a Google account), or an API key paid by the token. */
   auth?: 'plan' | 'key';
+  /** On a plan, its own login kept by the app for this engine (another account) instead of the one on this computer. */
+  ownLogin?: boolean;
   /** Prices of every model the provider listed, for one it picks by itself (Gemini's "auto"); USD per million tokens. */
   prices?: Record<string, ModelPrice>;
   /** The provider's models standing in for Claude's Haiku (light), Sonnet (main) and Opus (large). */
