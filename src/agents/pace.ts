@@ -27,7 +27,7 @@ export const PLANS: Record<Plan, { label: string; hint: string }> = {
   pro: { label: 'Pro', hint: 'The smallest plan: one or two agents at a time, Sonnet for real work, Haiku for the rest.' },
   max5: { label: 'Max 5x', hint: 'Room for a small team on Sonnet.' },
   max20: { label: 'Max 20x', hint: 'Room for whole teams, Opus included.' },
-  api: { label: 'API key', hint: 'Paid by the token, with no usage windows: every token costs money, so the pacer has nothing to watch.' },
+  api: { label: 'API key', hint: 'Paid by the token, with no usage windows: every token costs money. Set a spending cap below and the pacer keeps to it.' },
 };
 
 export const STYLES: Record<Style, { label: string; hint: string }> = {
@@ -62,8 +62,8 @@ const PLAN_TWEAKS: Record<Plan, Partial<Record<Style, Partial<PaceKnobs>>>> = {
     normal: { contextCap: 150_000, tellLimit: 8, pitchAfterMin: 3, largeModel: OPUS },
     nonstop: { workEffort: '', quickEffort: 'medium', contextCap: 100_000, tellLimit: 6, pitchAfterMin: 5, subagents: true, workMcp: true, largeModel: OPUS },
   },
-  // no windows to watch
-  api: { minimize: { pacer: 'off' }, normal: { pacer: 'off' }, nonstop: { pacer: 'off' }, full: { pacer: 'off' } },
+  // no windows to watch, only the spending cap (when there is one): the same pacing, in dollars
+  api: {},
 };
 
 /** Every knob for this plan and style. */
@@ -74,7 +74,7 @@ export function knobsFor(plan: Plan, style: Style): PaceKnobs {
 /** What this plan and style come to, in a sentence. */
 export function hintFor(plan: Plan, style: Style) {
   if (style === 'nonstop' && plan === 'pro') return `${STYLES.nonstop.hint} On Pro that means one agent working in short stretches around the clock, not a team at full speed.`;
-  if (style === 'nonstop' && plan === 'api') return 'Keeps going without pauses: an API key has no usage windows, so it runs as long as there is work, and every token is billed.';
+  if (style === 'nonstop' && plan === 'api') return 'Spreads the spending cap evenly over the day and the month, so the money never runs out early. With no cap it runs as long as there is work, and every token is billed.';
   return STYLES[style].hint;
 }
 
@@ -101,7 +101,11 @@ const OLD: Record<string, Style> = { thrifty: 'minimize', balanced: 'normal', fu
  * when there's nothing to change.
  */
 export function upgrade(s: Settings, detected: Plan | null): Settings | null {
-  if ((s.plan as string | undefined) && s.plan in PLANS) return null;
+  if ((s.plan as string | undefined) && s.plan in PLANS) {
+    // an API key's styles used to turn the pacer off (there was nothing to watch before the spending cap)
+    if (s.plan === 'api' && s.pacer === 'off' && s.pace !== 'custom' && s.pace in STYLES) return { ...s, pacer: knobsFor('api', s.pace).pacer };
+    return null;
+  }
   const plan = detected ?? 'max5';
   const style = OLD[s.pace as string];
   if (style) return { ...s, plan, pace: style, ...knobsFor(plan, style) };
