@@ -427,9 +427,10 @@ it does on screen. `--no-start` (or `LETTING_GO_NO_START=1`) stops lgih starting
 
 **`lgih` on its own** is the office in your terminal: everyone's work streams past above where
 you type, each person in a colour of their own, and approvals, questions and pitches show the
-moment they wait for you. It's kept short: what they say (a few lines; `/log dana` has the
-rest), one line of steps each that updates as they work, errors, and the office's notes worth
-knowing. `/detail` shows everything (every step and what it gave back).
+moment they wait for you. It's kept short: what they say (whole and wrapped; past 30 lines
+Ctrl+O or `/more` shows the rest), one line of steps each that updates as they work, errors
+(Ctrl+O for the whole of one), and the office's notes worth knowing. `/detail` shows everything
+(every step and what it gave back).
 
 A status bar stays at the bottom: how many people, how many working, what's waiting for you,
 how much of the plan is used (and whether the office is slowing down), jobs shipped. Two small
