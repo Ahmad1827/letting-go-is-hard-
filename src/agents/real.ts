@@ -1451,7 +1451,8 @@ export class RealCrew implements Crew {
     const rows = [...this.staff].filter(([id]) => id !== agentId).map(([id, o]) => {
       const team = this.teamOf(o);
       const role = team ? `${o.role === 'manager' ? 'manager' : 'worker'} on ${team.name}` : 'on their own';
-      const doing = o.held ? 'on hold' : o.idea && (o.phase === 'work' || o.phase === 'standby') ? `working on "${short(o.idea.title, 50)}" (${o.idea.project})` : o.phase === 'work' ? 'working' : o.phase === 'research' ? 'looking around' : o.phase;
+      // a worker is only ever busy with a task handed out with an assign block: say plainly when there's none
+      const doing = o.held ? 'on hold' : team && o.role === 'worker' && o.phase !== 'home' ? (o.assignment ? `on a task from ${this.nameOf(team.manager)}: "${short(o.assignment, 80)}"` : `no task, waiting for ${this.nameOf(team.manager)} to hand one out with an assign block`) : o.idea && o.phase === 'work' ?`working on "${short(o.idea.title, 50)}" (${o.idea.project})` : o.phase === 'work' ? 'working' : o.phase === 'research' ? 'looking around' : o.phase;
       return `${this.nameOf(id)} (${role}, ${doing})`;
     });
     return rows.length ? `(Who else is in the office: ${rows.join('; ')}.)` : '';
