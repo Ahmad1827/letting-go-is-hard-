@@ -346,7 +346,8 @@ export async function startConsole(office) {
   });
   await new Promise((resolve) => rl.on('close', resolve));
   screen.end();
-  console.log(c.dim('Bye. The office carries on.'));
+  // (Ctrl+D leaves the cursor after the prompt)
+  console.log(`\n${c.dim('Bye. The office carries on.')}`);
   office.close();
   process.exit(0);
 }
