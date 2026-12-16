@@ -2016,7 +2016,7 @@ export class RealCrew implements Crew {
             const idea = this.parsePitch(s, part.text);
             if (idea && (s.phase === 'research' || s.phase === 'queued')) {
               s.idea = idea;
-              this.note(agentId, `${s.orders ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
+              this.note(agentId, `${s.orders || !this.pitching ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
             }
             const team = this.teamOf(s);
             if (team && s.role === 'manager' && s.phase === 'work') this.parseAssignments(team, part.text);
