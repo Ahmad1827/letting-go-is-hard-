@@ -53,7 +53,16 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
         steps.delete(data.agent);
         turns.set(data.agent, (turns.get(data.agent) ?? 0) + 1);
         // what you said, you know; a teammate's message in a line
-        if (e.from) print(`${head}${c.dim(`${e.from} → `)}${clip(e.text, w - e.from.length - 3)}`);
+        if (!e.from) return;
+        {
+          const rows = wrap(`${e.from} → ${e.text}`, w);
+          const keep = rows.slice(0, 6).map((l, i) => (i ? l : `${c.dim(`${e.from} →`)}${l.slice(e.from.length + 2)}`));
+          if (rows.length > 6) {
+            keepCut(data.name, `${e.from} → ${e.text}`);
+            keep.push(c.dim(`… ${rows.length - 6} more lines: ctrl+o shows it all`));
+          }
+          print(keep.map((l, i) => (i ? ' '.repeat(10) : head) + l).join('\n'));
+        }
         return;
       case 'text': {
         steps.delete(data.agent);
