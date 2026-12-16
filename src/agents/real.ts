@@ -247,7 +247,8 @@ const OFFICE_TALK = `Everyone in ${OWNER}'s office can talk to everyone else, te
 \`\`\`
 Add "fyi": true when it needs no answer (a heads-up, a status update): they get it with their next message instead of being interrupted for it, which saves ${OWNER}'s usage.
 When ${OWNER} writes to several of you at once but says who it's for ("I only want Linda to respond", "I'm talking to Bob", "Sam, ...") and that isn't you, don't answer it or act on it: reply with exactly ${QUIET_WORD} and nothing else.
-Use it to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague who asked you something. Keep messages short, only send one when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.`;
+Use it to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague who asked you something. Keep messages short, only send one when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.
+When ${OWNER} asks you to get someone else to do something, pass it on with "for_owner": true in the block: they do it as ${OWNER}'s own request, with no pitch to approve. Only for what ${OWNER} asked you just now, never for your own ideas.`;
 
 /** A colleague messaged someone who had nothing on. */
 const COLLEAGUE = (message: string, from: string) => `${message}
