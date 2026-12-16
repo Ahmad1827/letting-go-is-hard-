@@ -154,6 +154,8 @@ interface Staff {
   chatting?: string | null;
   /** Answering a colleague's message while free (their name): a pitch from that still goes to the owner. */
   asker?: string | null;
+  /** What the owner last said to them, and when: a colleague they pass it on to does it as the owner's own request. */
+  ownerAsk?: { text: string; at: number } | null;
   /** An approved job whose folder couldn't be set up: the next message tries it again. */
   stuck?: Idea | null;
   /** Answering the owner about that finished job, not doing a new one: what they asked. */
@@ -245,7 +247,8 @@ const OFFICE_TALK = `Everyone in ${OWNER}'s office can talk to everyone else, te
 \`\`\`
 Add "fyi": true when it needs no answer (a heads-up, a status update): they get it with their next message instead of being interrupted for it, which saves ${OWNER}'s usage.
 When ${OWNER} writes to several of you at once but says who it's for ("I only want Linda to respond", "I'm talking to Bob", "Sam, ...") and that isn't you, don't answer it or act on it: reply with exactly ${QUIET_WORD} and nothing else.
-Use it to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague who asked you something. Keep messages short, only send one when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.`;
+Use it to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague who asked you something. Keep messages short, only send one when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.
+When ${OWNER} asks you to get someone else to do something, pass it on with "for_owner": true in the block: they do it as ${OWNER}'s own request, with no pitch to approve. Only for what ${OWNER} asked you just now, never for your own ideas.`;
 
 /** A colleague messaged someone who had nothing on. */
 const COLLEAGUE = (message: string, from: string) => `${message}
@@ -293,6 +296,8 @@ const CACHE_COLD_MS = 55 * 60_000;
 const COLD_CONTEXT = 30_000;
 
 const TELL_WINDOW_MS = 10 * 60_000;
+/** How long after the owner asked someone something they can pass it on as the owner's request. */
+const RELAY_MS = 10 * 60_000;
 
 /** A manager ended a turn, the job isn't done, and no worker has a task: nothing would ever happen next. */
 const STALLED = (workers: string) => `(Office note: your turn ended, but nobody on your team has a task, so ${workers} are all waiting for you and nothing is happening. If you meant someone to do something, you haven't asked them yet: hand it out now with an assign block. If what's left is yours, carry on with it. If everything is merged and working, finish with your summary and TEAM DONE. Only if you need ${OWNER} to answer something first, say what in one line and stop.)`;
@@ -410,7 +415,8 @@ How to do it:
 };
 
 /** The owner talking to someone with nothing on. */
-const CHAT = (text: string) => `${OWNER} says: ${text}
+/** The owner's words (already said as "<owner> says: ..." or passed on by a colleague), answered by someone free. */
+const CHAT = (said: string) => `${said}
 
 (If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do, work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed. Don't explore much.)`;
 
@@ -493,6 +499,11 @@ export class RealCrew implements Crew {
     };
   }
 
+  /** Everyone restored is back (see restore): what an office just started waits for before taking requests. */
+  allBack: Promise<unknown> = Promise.resolve();
+  /** Restored, and not yet back to what they were doing. */
+  private returning = new Set<string>();
+
   restore(save: CrewSave, ready?: Promise<unknown>) {
     for (const p of save.staff) {
       this.staff.set(p.id, {
@@ -525,14 +536,22 @@ export class RealCrew implements Crew {
     } catch {
       // nothing remembered
     }
-    void Promise.resolve(ready).then(() =>
-      save.staff.forEach((p, i) =>
-        window.setTimeout(() => {
-          const s = this.staff.get(p.id);
-          if (!s) return; // fired while the projects were loading
-          if (s.held) this.emitNow(p.id, 'idle', 'On hold');
-          else this.resume(p.id, p.phase);
-        }, 300 + i * 500),
+    for (const p of save.staff) this.returning.add(p.id);
+    this.allBack = Promise.resolve(ready).then(() =>
+      Promise.all(
+        save.staff.map(
+          (p, i) =>
+            new Promise<void>((done) =>
+              window.setTimeout(() => {
+                done();
+                const s = this.staff.get(p.id);
+                // fired while the projects were loading, or they've been given something since: that comes first
+                if (!s || !this.returning.delete(p.id)) return;
+                if (s.held) this.emitNow(p.id, 'idle', 'On hold');
+                else this.resume(p.id, p.phase);
+              }, 300 + i * 500),
+            ),
+        ),
       ),
     );
   }
@@ -1002,20 +1021,30 @@ export class RealCrew implements Crew {
     this.hooks.parcels(n);
   }
 
-  say(agentId: string, text: string, pictures: Picture[] = []) {
+  /**
+   * The owner's message to someone; `via` when a colleague passes it on (what
+   * their terminal shows: who passed it on, and what they wrote).
+   */
+  say(agentId: string, text: string, pictures: Picture[] = [], via?: { from: string; text: string }) {
     const s = this.staff.get(agentId);
     if (!s) return;
+    // just restored and not back yet: this is what they come back to (resume() would start over on top of it)
+    if (this.returning.delete(agentId)) this.note(agentId, 'Back at the office');
+    // what the owner said to them (not what came through someone): theirs to pass on
+    s.ownerAsk = via ? null : { text, at: Date.now() };
+    const shown = via ? { label: `${via.from} for ${OWNER}: ${via.text}`, line: { k: 'user' as const, from: via.from, text: via.text } } : { label: `${OWNER}: ${text}`, line: { k: 'user' as const, text } };
+    const says = via ? text : `${OWNER} says: ${text}`;
     // talking to someone with a pitch waiting means "not that, do this instead"
     if (s.pitched || (s.phase === 'queued' && s.idea)) return this.decide(agentId, { kind: 'instead', text, pictures });
     // a package they couldn't make a plan for: try again, with these words
     if (s.parcel && !s.alive && !s.collecting && !s.held && (s.phase === 'idle' || s.phase === 'stopped')) return this.replan(agentId, text, pictures);
     if (s.held) {
-      this.note(agentId, `${OWNER}: ${text} (on hold; they'll get this when reopened)`, { k: 'user', text });
+      this.note(agentId, `${shown.label} (on hold; they'll get this when reopened)`, shown.line);
       this.hooks.term(agentId, { k: 'note', text: "On hold: they'll get this when reopened" });
       s.inbox.push(text);
       return;
     }
-    this.note(agentId, `${OWNER}: ${text}${pictureNote(pictures)}`, { k: 'user', text, pics: pictures.length });
+    this.note(agentId, `${shown.label}${pictureNote(pictures)}`, { ...shown.line, pics: pictures.length });
     s.stalled = false;
     let message = content(text, pictures);
     if (s.stuck && !s.alive) {
@@ -1043,16 +1072,22 @@ export class RealCrew implements Crew {
     } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
-      s.mail.push(`${OWNER} says: ${text}`);
+      s.mail.push(says);
       s.resumeNext = !!s.session;
       return this.resume(agentId, 'stopped', 'Picking the job back up');
     }
-    if (s.alive) this.send(agentId, message);
-    else if (s.role === 'worker') this.wake(agentId, `${OWNER} says: ${text}`, pictures);
+    if (s.alive && s.phase === 'research' && !s.orders && !s.parcel && s.role !== 'worker') {
+      // looking around for an idea of their own: the owner's ask comes first, and a job from it needs no approval
+      s.chatting = text;
+      s.asker = null;
+      this.send(agentId, content(CHAT(says), pictures));
+    } else if (s.alive) this.send(agentId, message);
+    else if (s.role === 'worker') this.wake(agentId, says, pictures);
     else {
       // a question or a chat gets an answer; only something to do becomes a pitch
       s.chatting = text;
-      this.research(agentId, CHAT(text), pictures);
+      s.asker = null;
+      this.research(agentId, CHAT(says), pictures);
     }
   }
 
@@ -1368,6 +1403,7 @@ export class RealCrew implements Crew {
     const from = this.nameOf(fromId);
     const mate = !!s.team && this.staff.get(fromId)?.team === s.team;
     const message = `${from} (${mate ? 'teammate' : 'colleague'}) says: ${text}`;
+    if (this.returning.delete(toId)) this.note(toId, 'Back at the office');
     this.note(toId, `${from}: ${text}`, { k: 'user', from, text });
     if (s.held) s.inbox.push(message);
     // needs no answer: it goes along with whatever they're told next
@@ -1382,6 +1418,12 @@ export class RealCrew implements Crew {
       s.asker = from;
       this.research(toId, COLLEAGUE(message, from));
     } else s.mail.push(message);
+  }
+
+  /** A colleague passing on what the owner asked them: it's the owner's request, with the owner's own words to go by. */
+  private relay(fromId: string, toId: string, text: string, ownerWords: string) {
+    const from = this.nameOf(fromId);
+    this.say(toId, `${from} passes on a request from ${OWNER}: ${text}\n\n(What ${OWNER} told ${from}: "${short(ownerWords, 600)}")`, [], { from, text });
   }
 
   /** Everyone else in the office, for the start of a session, so they know who to ask. */
@@ -1405,7 +1447,7 @@ export class RealCrew implements Crew {
     const everyone = [...this.staff.keys()].filter((id) => id !== agentId);
     for (const m of text.matchAll(TELL)) {
       try {
-        const raw = JSON.parse(m[1]) as { to?: string; text?: string; fyi?: boolean };
+        const raw = JSON.parse(m[1]) as { to?: string; text?: string; fyi?: boolean; for_owner?: boolean };
         const to = String(raw.to ?? '').trim().toLowerCase().replace(/^@/, '');
         if (!raw.text) continue;
         const named = (ids: string[]) => {
@@ -1430,7 +1472,10 @@ export class RealCrew implements Crew {
         }
         recent.push(now);
         this.told.set(agentId, recent);
-        for (const id of targets) this.deliver(agentId, id, raw.text, raw.fyi === true);
+        // the owner's request passed on: only if the owner did just ask them something
+        const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
+        if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
+        for (const id of targets) (asked ? this.relay(agentId, id, raw.text, asked) : this.deliver(agentId, id, raw.text, raw.fyi === true));
       } catch {
         this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
       }
@@ -1599,7 +1644,8 @@ export class RealCrew implements Crew {
     const text = (prompt ?? LOOK_AROUND) + avoid + (looking && prompt !== RESUME_RESEARCH ? this.projectsBrief() : '');
     // researching only ever ends in an answer or a pitch block, never in the work itself
     this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
-    this.note(agentId, s.orders ? 'Working out what that means' : 'Looking through the projects for something to improve');
+    // say what they're on: an order, a message to answer, or ideas of their own
+    this.note(agentId, s.orders ? 'Working out what that means' : s.chatting ? (s.asker ? `Looking into what ${s.asker} asked` : 'Looking into it') : 'Looking through the projects for something to improve');
     this.emitNow(agentId, 'thinking');
   }
 
@@ -1996,7 +2042,9 @@ export class RealCrew implements Crew {
         } else if (researching && readOnlyCommand(msg.tool, msg.input)) {
           this.bridge.answer(agentId, msg.requestId, true, msg.input);
         } else if (researching) {
-          this.bridge.answer(agentId, msg.requestId, false, msg.input, `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`);
+          // asked by the owner: the pitch is only how the job starts, no approval needed
+          const why = s.chatting && !s.asker ? `Not yet: end with the pitch block describing the job and you'll start on it right away, no approval needed.` : `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`;
+          this.bridge.answer(agentId, msg.requestId, false, msg.input, why);
           this.note(agentId, `(tried to ${text} while researching; told no)`);
         } else if (this.autoApprove) {
           this.bridge.answer(agentId, msg.requestId, true, msg.input);

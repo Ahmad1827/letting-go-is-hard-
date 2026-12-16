@@ -217,7 +217,10 @@ export class OfficeScene extends Phaser.Scene {
     void this.loadStaff(this.loadSave(), ready).then(() => {
       this.loaded = true;
       // settled in: the terminal's requests are answered from here on (remote.ts)
-      void Promise.resolve(ready).then(() => bus.emit('office:loaded'));
+      // (and once everyone restored is back at what they were doing, so a message isn't undone by their return)
+      void Promise.resolve(ready)
+        .then(() => this.crew.allBack)
+        .then(() => bus.emit('office:loaded'));
     });
     // closing with work in progress: Electron asks how many are mid-job, and may hide the window
     this.office()?.app?.onWorkingQuery(() => this.crew.workingCount());
