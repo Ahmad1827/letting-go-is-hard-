@@ -424,6 +424,16 @@ moment they wait for you. It's kept short: what they say (a few lines; `/log dan
 rest), one line of steps each that updates as they work, errors, and the office's notes worth
 knowing. `/detail` shows everything (every step and what it gave back).
 
+A status bar stays at the bottom: how many people, how many working, what's waiting for you,
+how much of the plan is used (and whether the office is slowing down), jobs shipped. Two small
+panels open above it, worked with the keyboard:
+
+- **F2 (or `/people`)**: everyone, with their engine and model. ↑↓ chooses someone, ←→ changes
+  their model, `e` their engine, `i` turns ideas on or off, `s` opens their skills, Enter talks
+  to them, `x` twice lets them go, `+` hires someone.
+- **F3 (or `/skills dana`)**: the skills installed for their engine; type to filter, space picks,
+  Enter saves. Nothing picked: they use any skill that fits.
+
 ```
 @dana fix the login bug          to Dana (a team's name: the whole team; @all: everyone)
 and add a test for it            plain text goes on to whoever you last talked to
