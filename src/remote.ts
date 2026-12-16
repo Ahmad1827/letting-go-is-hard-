@@ -384,5 +384,14 @@ if (remote) {
     autoApprove = on;
   });
   bus.on('settings', (s: Settings) => (settings = s));
-  bus.on('pacer', (readings: Partial<Record<Paced, PaceReading>>, mode: PacerMode) => (pace = { readings, mode }));
+  // the plan's pace, for the terminal's status bar: only when what it shows changes (a whole percent, or the state)
+  let lastPace = '';
+  bus.on('pacer', (readings: Partial<Record<Paced, PaceReading>>, mode: PacerMode) => {
+    pace = { readings, mode };
+    const view = status().pacer;
+    const now = JSON.stringify(view && Object.entries(view.pools).map(([k, r]) => [k, r?.state, Math.round((r?.used ?? 0) * 100)]));
+    if (now === lastPace) return;
+    lastPace = now;
+    remote.event('pace', view);
+  });
 }
