@@ -30,8 +30,9 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
   const doing = new Map(agents.map((a) => [a.id, a.activity]));
   const asked = new Set(status.approvals.map((p) => p.agent));
   let pitching = status.pitch?.agent ?? null;
-  /** Steps since each last said something, for the one line of steps. */
+  /** Steps since each last said something, for the one line of steps (a new line after they speak). */
   const steps = new Map();
+  const turns = new Map();
 
   function short(data) {
     const e = data.entry;
@@ -39,11 +40,15 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
     const w = width() - 12;
     switch (e.k) {
       case 'user':
+        // a new message starts a new line of steps
+        steps.delete(data.agent);
+        turns.set(data.agent, (turns.get(data.agent) ?? 0) + 1);
         // what you said, you know; a teammate's message in a line
         if (e.from) print(`${head}${c.dim(`${e.from} → `)}${clip(e.text, w - e.from.length - 3)}`);
         return;
       case 'text': {
         steps.delete(data.agent);
+        turns.set(data.agent, (turns.get(data.agent) ?? 0) + 1);
         const said = String(e.text ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
         if (!said.length) return;
         const keep = said.slice(0, 3).map((l) => clip(l, w));
@@ -56,7 +61,7 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
         steps.set(data.agent, n);
         const count = n > 1 ? c.dim(` · ${n} steps`) : '';
         const arg = e.arg ? c.dim(` ${clip(e.arg, Math.max(10, w - e.name.length - 14))}`) : '';
-        print(`${head}${c.green('●')} ${e.name}${arg}${count}`, { key: `steps:${data.agent}` });
+        print(`${head}${c.green('●')} ${e.name}${arg}${count}`, { key: `steps:${data.agent}:${turns.get(data.agent) ?? 0}` });
         return;
       }
       case 'out':
