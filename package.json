@@ -31,6 +31,7 @@
     "files": [
       "dist/**",
       "electron/**",
+      "bin/**",
       "build/icon.png",
       "package.json"
     ],

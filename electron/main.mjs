@@ -11,6 +11,7 @@ import { setupHandoff } from './handoff.mjs';
 import { engine, loadSettings, poolOf, saveSettings, settings, testEngine } from './settings.mjs';
 import { planType, planUsage } from './usage.mjs';
 import { startRemote } from './remote.mjs';
+import { cliStatus, connectTool, installCli, refreshCli, toolsStatus } from './terminal.mjs';
 import { createGateway } from './gateway/server.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
 import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
@@ -274,6 +275,13 @@ onSpend(sendSpend);
 setInterval(sendSpend, 5 * 60_000);
 const shells = setupShell(ipcMain, () => win);
 setupHandoff(ipcMain, () => win);
+// the office from the terminal: lgih on the PATH, and its MCP server in your own agents (terminal.mjs)
+/** One of your own agents' commands (claude, codex, agy), found the way an engine's is. */
+const toolLaunch = (id) => agents.launchOf({ id: `tool-${id}`, command: id, env: {} });
+ipcMain.handle('terminal:status', async () => ({ cli: cliStatus(), tools: await toolsStatus(toolLaunch) }));
+ipcMain.handle('terminal:install', () => installCli());
+ipcMain.handle('terminal:connect', (_e, id) => connectTool(id, toolLaunch));
+
 /** The terminal's way in (lgih, and the MCP server built on it): see remote.mjs. */
 let remote = null;
 app.on('before-quit', () => {
@@ -302,6 +310,8 @@ app.whenReady().then(async () => {
   // where Blender and co. are, so agents can open them themselves
   void findApps();
   createWindow();
+  // lgih set up before: the same version as the app
+  refreshCli();
   remote = startRemote({
     ipcMain,
     getWindow: () => win,
