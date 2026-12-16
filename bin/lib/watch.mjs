@@ -4,6 +4,9 @@
 // it above where you type.
 import { askText, c, pitchText, termLine, who } from './render.mjs';
 
+/** The office's own notes worth seeing in a short stream. */
+const WORTH = /ready for review|merged|shipped|hold|stopped|signed out|limit|failed|error|couldn/i;
+
 /**
  * Follow the office. `print(text)` gets each thing to show; `only` limits it to
  * some people (names or ids, or a team's name: everyone on it). Returns a
@@ -31,7 +34,7 @@ export async function follow(office, print, { only = [], quiet = false } = {}) {
       case 'line': {
         if (!wanted(data.agent, data.name)) return;
         // the office's own notes are chatter in a live stream, except a few worth knowing
-        if (quiet && data.entry.k === 'note' && !/ready for review|merged|shipped|hold|stopped|signed out|limit/i.test(data.entry.text)) return;
+        if (quiet && data.entry.k === 'note' && !WORTH.test(data.entry.text)) return;
         const text = termLine(data.entry, { indent: '' });
         const pad = ' '.repeat(Math.max(0, 8 - data.name.length));
         print(text.split('\n').map((l, i) => `${i ? ' '.repeat(10) : `${who(data.name)}${pad}  `}${l}`).join('\n'));
