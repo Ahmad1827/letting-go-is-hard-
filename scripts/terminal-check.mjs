@@ -143,7 +143,8 @@ const server = net.createServer((sock) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 writeFileSync(path.join(home, 'remote.json'), JSON.stringify({ port: server.address().port, token, pid: process.pid }));
 
-const env = { ...process.env, LETTING_GO_HOME: home, NO_COLOR: '1' };
+// never the real app: only the stand-in one below is ever started
+const env = { ...process.env, LETTING_GO_HOME: home, NO_COLOR: '1', LETTING_GO_NO_START: '1' };
 const lgih = (...args) =>
   new Promise((resolve) => execFile(process.execPath, [LGIH, ...args], { env, cwd: home, timeout: 30_000 }, (err, stdout, stderr) => resolve({ code: err?.code ?? 0, out: `${stdout}${stderr}` })));
 
@@ -174,7 +175,34 @@ check(r.code === 1 && /No command “nope”/.test(r.out), 'an unknown command i
 const away = mkdtempSync(path.join(os.tmpdir(), 'lgih-away-'));
 writeFileSync(path.join(away, 'remote.json'), JSON.stringify({ port: 1, token }));
 const closed = await new Promise((resolve) => execFile(process.execPath, [LGIH, 'status'], { env: { ...env, LETTING_GO_HOME: away } }, (err, so, se) => resolve(`${so}${se}`)));
-check(/The office isn’t open/.test(closed), 'with the app gone it says the office isn’t open');
+check(/The office isn’t running/.test(closed), 'with the app gone (and not to be started) it says the office isn’t running');
+
+// starting the office: a stand-in app that comes up (hidden) as the real one does, and closes when asked
+const starting = mkdtempSync(path.join(os.tmpdir(), 'lgih-start-'));
+const fakeApp = path.join(starting, 'app.mjs');
+writeFileSync(
+  fakeApp,
+  `import net from 'node:net'; import { writeFileSync } from 'node:fs';
+const hidden = process.argv.includes('--hidden');
+const s = net.createServer((sock) => { let b = ''; sock.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\\n')) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1);
+  if (m.hello) { sock.write(JSON.stringify({ ok: true, value: { version: 'stand-in' } }) + '\\n'); continue; }
+  if (m.method === 'quit') { sock.write(JSON.stringify({ id: m.id, ok: true, value: { closing: true } }) + '\\n'); setTimeout(() => process.exit(0), 100); continue; }
+  sock.write(JSON.stringify({ id: m.id, ok: true, value: { agents: [], teams: [], approvals: [], pitch: null, queue: [], hidden } }) + '\\n'); } }); });
+// it takes a moment to come up, like the real one
+setTimeout(() => s.listen(0, '127.0.0.1', () => writeFileSync(process.env.LETTING_GO_HOME + '/remote.json', JSON.stringify({ port: s.address().port, token: 't' }))), 800);`,
+);
+const startEnv = { ...env, LETTING_GO_HOME: starting, LETTING_GO_APP: JSON.stringify({ command: process.execPath, args: [fakeApp] }) };
+delete startEnv.LETTING_GO_NO_START;
+const run = (args, e) => new Promise((resolve) => execFile(process.execPath, [LGIH, ...args], { env: e, timeout: 30_000 }, (err, so, se) => resolve({ code: err?.code ?? 0, out: `${so}${se}` })));
+r = await run(['status', '--json'], startEnv);
+check(/Starting the office in the background/.test(r.out) && /"hidden": true/.test(r.out), 'a command starts the office hidden when it isn’t running, then answers');
+r = await run(['start'], startEnv);
+check(/already running/.test(r.out), 'lgih start says when it’s already running');
+r = await run(['quit'], startEnv);
+check(/The office is closing/.test(r.out), 'lgih quit closes it');
+await new Promise((res) => setTimeout(res, 500));
+r = await run(['quit'], startEnv);
+check(/isn’t running/.test(r.out), 'and then it isn’t running');
 
 // ---------------------------------------------------------------- lgih mcp
 
