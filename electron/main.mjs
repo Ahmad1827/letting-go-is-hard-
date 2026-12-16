@@ -8,8 +8,14 @@ import { startScreen } from './screen.mjs';
 import { listProjects } from './projects.mjs';
 import { setupShell } from './shell.mjs';
 import { setupHandoff } from './handoff.mjs';
-import { loadSettings, saveSettings, settings, testEngine } from './settings.mjs';
+import { engine, loadSettings, saveSettings, settings, testEngine } from './settings.mjs';
 import { planType, planUsage } from './usage.mjs';
+import { createGateway } from './gateway/server.mjs';
+import { listModels, presetList, withPrices } from './gateway/providers.mjs';
+import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
+import { askCodex } from './runners/codex.mjs';
+import { askGemini } from './runners/gemini.mjs';
+import { addSpend, flushSpend, onSpend, overCap, spendStatus } from './spend.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -111,8 +117,69 @@ Menu.setApplicationMenu(null);
 
 ipcMain.handle('projects:list', () => listProjects());
 ipcMain.handle('settings:get', () => settings());
-ipcMain.handle('settings:set', (_e, next) => saveSettings(next));
-ipcMain.handle('engine:test', (_e, engine) => testEngine(engine));
+ipcMain.handle('settings:set', async (_e, next) => {
+  const saved = await saveSettings(next);
+  // a removed engine's key goes with it
+  await forgetKeys(new Set(saved.engines.map((e) => e.id)));
+  sendSpend();
+  return saved;
+});
+ipcMain.handle('engine:test', (_e, eng) => (eng.runner ? testRunner(eng) : eng.provider ? testProvider(eng) : testEngine(eng)));
+// engines on other providers: the presets, their models, and their keys (which never come back to the page)
+ipcMain.handle('engine:presets', () => presetList());
+ipcMain.handle('engine:models', async (_e, eng, key) => {
+  try {
+    // Codex and Gemini CLI list what the login (or key) can use; a key's prices are filled in too
+    if (eng.runner) {
+      const ask = eng.runner === 'codex' ? askCodex : askGemini;
+      const { models } = await ask(eng, agents.launchOf(eng), key || keyOf(eng.id), 'models');
+      return { models: eng.auth === 'key' ? await withPrices({ vendor: eng.runner === 'codex' ? 'openai' : 'google' }, models) : models };
+    }
+    const models = await listModels(eng.provider, key || keyOf(eng.id));
+    return { models: await withPrices(eng.provider, models) };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+ipcMain.handle('engine:key-set', (_e, id, key) => setKey(id, key));
+ipcMain.handle('engine:key-info', (_e, ids) => Object.fromEntries(ids.map((id) => [id, keyInfo(id)])));
+ipcMain.handle('spend:get', () => spendStatus(settings().spendCap));
+
+/** Codex or Gemini CLI works if it starts, is signed in (or takes the key), and offers the models picked. */
+async function testRunner(eng) {
+  try {
+    const ask = eng.runner === 'codex' ? askCodex : askGemini;
+    const r = await ask(eng, agents.launchOf(eng), keyOf(eng.id), 'models');
+    // the same rule as starting an agent: signed out only when Codex says it needs an OpenAI login
+    if (eng.runner === 'codex' && eng.auth !== 'key' && !r.account?.account && r.account?.requiresOpenaiAuth) return { ok: false, text: 'Codex isn’t signed in to ChatGPT yet: use Sign in' };
+    const who = r.account?.account?.type === 'chatgpt' ? `ChatGPT ${r.account.account.planType ?? ''} plan`.replace('  ', ' ') : eng.auth === 'key' ? 'the API key' : 'your Google account';
+    const ids = new Set(r.models.map((m) => m.id));
+    const gone = [...new Set(Object.values(eng.tiers ?? {}).filter(Boolean))].filter((m) => !ids.has(m));
+    if (gone.length) return { ok: false, text: `Signed in on ${who}, but ${gone.join(', ')} isn't offered` };
+    return { ok: true, text: `Works, on ${who} (${r.models.length} models)` };
+  } catch (e) {
+    return { ok: false, text: e.message };
+  }
+}
+
+/** Sign a harness in (Codex to ChatGPT, Gemini CLI to Google) from Settings. */
+ipcMain.handle('engine:sign-in', (_e, eng) => agents.signIn(eng));
+
+/** A provider's engine works if its key lists models and the ones picked are among them. */
+async function testProvider(eng) {
+  const key = keyOf(eng.id);
+  if (!key && !eng.provider.local && eng.provider.kind !== 'chat') return { ok: false, text: 'No API key saved yet (save the settings after typing it)' };
+  try {
+    const ids = new Set((await listModels(eng.provider, key)).map((m) => m.id));
+    const picked = [...new Set(Object.values(eng.tiers ?? {}).filter(Boolean))];
+    const gone = picked.filter((m) => !ids.has(m));
+    if (!picked.length) return { ok: false, text: `The key works (${ids.size} models), but no main model is picked` };
+    if (gone.length) return { ok: false, text: `The key works, but ${eng.provider.name ?? 'the provider'} doesn't list ${gone.join(', ')}` };
+    return { ok: true, text: `The key works and offers ${picked.join(', ')}` };
+  } catch (e) {
+    return { ok: false, text: e.message };
+  }
+}
 ipcMain.handle('usage:get', () => planUsage());
 ipcMain.handle('usage:plan', () => planType());
 // pictures for messages: a screenshot on the system clipboard (the page's paste event can miss it),
@@ -159,12 +226,40 @@ ipcMain.on('app:close-ready', () => win && !win.isDestroyed() && win.destroy());
 ipcMain.on('app:all-done', () => {
   if (inBackground) goodbye();
 });
-const agents = setupAgents(ipcMain, () => win);
+/** Engines on other providers go through the gateway; what each call costs goes on the spending count. */
+const gateway = createGateway({
+  memoryFile: path.join(app.getPath('userData'), 'gateway-memory.json'),
+  hooks: {
+    engine: (id) => settings().engines.find((e) => e.id === id),
+    key: keyOf,
+    blocked: (eng) => (eng.provider?.local ? null : overCap(settings().spendCap)),
+    spent: ({ agent, engine: id, model, usd }) => {
+      if (engine(id).provider?.local) return;
+      addSpend(id, model, usd);
+      agents.spentBy(agent, usd ?? 0);
+    },
+  },
+});
+const agents = setupAgents(ipcMain, () => win, gateway);
+
+/** The spending as it stands, to the page; at most a few times a second. */
+let spendTimer = null;
+function sendSpend() {
+  spendTimer ??= setTimeout(() => {
+    spendTimer = null;
+    if (win && !win.isDestroyed()) win.webContents.send('spend:update', spendStatus(settings().spendCap));
+  }, 300);
+}
+onSpend(sendSpend);
+// the day (and month) rolls over without anything being spent
+setInterval(sendSpend, 5 * 60_000);
 const shells = setupShell(ipcMain, () => win);
 setupHandoff(ipcMain, () => win);
 app.on('before-quit', () => {
   agents.stopAll();
   shells.stopAll();
+  gateway.stop();
+  flushSpend();
 });
 
 app.on('second-instance', () => {
@@ -179,6 +274,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   await loadSettings();
+  await gateway.start();
   // agents' screenshots, taken by the app itself
   startScreen();
   // where Blender and co. are, so agents can open them themselves

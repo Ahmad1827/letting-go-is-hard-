@@ -8,6 +8,20 @@ contextBridge.exposeInMainWorld('office', {
     set: (next) => ipcRenderer.invoke('settings:set', next),
     testEngine: (engine) => ipcRenderer.invoke('engine:test', engine),
   },
+  /** Engines on other providers (OpenAI, Gemini...): presets, model lists and API keys. A key goes in, never comes out. */
+  engines: {
+    presets: () => ipcRenderer.invoke('engine:presets'),
+    models: (engine, key) => ipcRenderer.invoke('engine:models', engine, key),
+    setKey: (id, key) => ipcRenderer.invoke('engine:key-set', id, key),
+    keyInfo: (ids) => ipcRenderer.invoke('engine:key-info', ids),
+    /** Sign Codex (ChatGPT) or Gemini CLI (Google) in: the browser opens. */
+    signIn: (engine) => ipcRenderer.invoke('engine:sign-in', engine),
+  },
+  /** Money spent on engines paid by the token, against the spending cap. */
+  spend: {
+    get: () => ipcRenderer.invoke('spend:get'),
+    onUpdate: (cb) => ipcRenderer.on('spend:update', (_e, s) => cb(s)),
+  },
   /** The staff and teams from last time, and saving them for next time. */
   memory: {
     load: () => ipcRenderer.invoke('memory:load'),
