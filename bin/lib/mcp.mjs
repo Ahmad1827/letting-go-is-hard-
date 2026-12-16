@@ -10,7 +10,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { connect, Said } from './client.mjs';
+import { Said } from './client.mjs';
+import { reach } from './start.mjs';
 import { statusTable, termLine } from './render.mjs';
 import { lastWords, startWait } from './wait.mjs';
 
@@ -95,7 +96,8 @@ function idsOf(s, name) {
 
 async function callTool(name, args) {
   if (process.env.LETTING_GO_AGENT) throw new Said('Agents inside the office can’t hand work to it.');
-  const office = await connect();
+  // not running: start it in the background (unless LETTING_GO_NO_START is set)
+  const office = await reach();
   try {
     const s = await office.call('status');
     switch (name) {
