@@ -1,6 +1,6 @@
-// The console's panels, opened above the status bar and worked with the
-// keyboard: People (who works here, on what engine and model; hire, let go).
-// Each is {height(), lines(width), key()}.
+// The console's two panels, opened above the status bar and worked with the
+// keyboard: People (who works here, on what engine and model; hire, let go)
+// and Skills (what one of them may use). Each is {height(), lines(width), key()}.
 import { c, who } from './render.mjs';
 import { fit, pad } from './screen.mjs';
 
@@ -144,5 +144,92 @@ export function peoplePanel(ui) {
     },
     /** Closing some other way still sends what was changed. */
     done: send,
+  };
+}
+
+/**
+ * Skills for one agent: type to filter, ↑↓ to move, space to pick, Enter to
+ * save, Esc to leave them as they were.
+ */
+export function skillsPanel(ui, agent) {
+  let all = null;
+  let error = null;
+  let chosen = new Set(agent.skills ?? []);
+  let filter = '';
+  let at = 0;
+
+  ui.office
+    .call('skills', { agent: agent.id })
+    .then((r) => {
+      all = r.skills;
+      error = r.error;
+      chosen = new Set(r.chosen);
+      ui.refresh();
+    })
+    .catch((e) => {
+      all = [];
+      error = e.message;
+      ui.refresh();
+    });
+
+  const shown = () => {
+    const q = filter.toLowerCase();
+    // picked ones first, so what they have is on top
+    return (all ?? []).filter((s) => `${s.id} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id)));
+  };
+  const listRows = () => (all?.length ? Math.min(MAX_ROWS, Math.max(shown().length, 1)) : 1);
+
+  return {
+    height: () => listRows() + 2,
+    lines(w) {
+      const picked = chosen.size ? `${chosen.size} picked` : 'none picked: any skill that fits';
+      const out = [title(`Skills for ${agent.name}`, `${picked}${filter ? ` · filter: ${filter}` : ''}`)];
+      if (!all) out.push(c.dim('Looking at what’s installed…'));
+      else if (!all.length) out.push(error ? c.red(`Couldn’t list the skills: ${error}`) : c.dim('No skills installed yet: add some to Claude Code and they show up here.'));
+      else {
+        const list = shown();
+        at = Math.max(0, Math.min(at, list.length - 1));
+        if (!list.length) out.push(c.dim('Nothing matches.'));
+        const { top, items } = slice(list, at, MAX_ROWS);
+        items.forEach((s, i) => {
+          const here = top + i === at;
+          const box = chosen.has(s.id) ? c.green('[x]') : c.dim('[ ]');
+          out.push(fit(`${here ? c.cyan('›') : ' '} ${box} ${pad(here ? c.bold(s.name) : s.name, 26)} ${c.dim(s.description.replace(/\s+/g, ' '))}`, w));
+        });
+      }
+      out.push(all?.length ? keys(['type', 'filter'], ['↑↓', 'move'], ['space', 'pick'], ['enter', 'save'], ['esc', 'cancel']) : keys(['esc', 'close']));
+      return out;
+    },
+    key(str, key = {}) {
+      const name = key.name;
+      if (name === 'escape' || (key.ctrl && name === 'c') || name === 'f3') return ui.close();
+      if (!all?.length) {
+        if (name === 'return') ui.close();
+        return;
+      }
+      const list = shown();
+      if (name === 'up') at = Math.max(0, at - 1);
+      else if (name === 'down' || name === 'tab') at = Math.min(list.length - 1, at + 1);
+      else if (name === 'pageup') at = Math.max(0, at - MAX_ROWS);
+      else if (name === 'pagedown') at = Math.min(list.length - 1, at + MAX_ROWS);
+      else if (name === 'space') {
+        const s = list[at];
+        if (s) chosen.has(s.id) ? chosen.delete(s.id) : chosen.add(s.id);
+      } else if (name === 'backspace') {
+        filter = filter.slice(0, -1);
+        at = 0;
+      } else if (name === 'return') {
+        const skills = [...chosen];
+        ui.office
+          .call('skills.set', { agent: agent.id, skills })
+          .then(() => ui.print(`${c.green('✓')} ${who(agent.name)}${c.dim(skills.length ? ` uses ${skills.join(', ')}` : ' uses any skill that fits')}`))
+          .catch((e) => ui.print(c.red(e.message)));
+        return ui.close();
+      } else if (str && str.length === 1 && !key.ctrl && !key.meta && str >= ' ') {
+        filter += str;
+        at = 0;
+      }
+      ui.refresh();
+    },
   };
 }
