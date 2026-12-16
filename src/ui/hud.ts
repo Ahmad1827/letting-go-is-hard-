@@ -1,7 +1,7 @@
 import { bus } from '../bus';
 import { DEFAULT_SETTINGS, engineIn, type AgentUsage, type Limits } from '../agents/crew';
 import { nextTeamName } from '../agents/roles';
-import { describePace, type Paced, type PaceReading } from '../agents/pacer';
+import { describePace, spanName, type Paced, type PaceReading } from '../agents/pacer';
 import { poolOfEngine, usd, type SpendStatus } from '../agents/pools';
 import type { PacerMode } from '../agents/pace';
 import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Role, Settings, SkillInfo, Team, TermEntry } from '../agents/types';
@@ -311,7 +311,7 @@ function initUsage() {
     tray.replaceChildren(...(first ? [meter(first[1].utilization)] : []));
     const paced = pace && pace.mode !== 'off' ? `\n${describePace(pace.readings.plan, pace.mode)}` : '';
     const spent = spendMatters() ? `\nSpent today ${usd(spend!.today)}${spend!.cap.day ? ` of ${usd(spend!.cap.day)}` : ''}${pace && pace.mode !== 'off' && pace.readings.metered.state !== 'go' ? `. ${describePace(pace.readings.metered, pace.mode, 'metered')}` : ''}` : '';
-    tray.title = `${first ? `${WINDOW_NAMES[first[0]] ?? first[0]}: ${Math.round(first[1].utilization * 100)}%` : ''}${paced}${spent}`.trim();
+    tray.title = `${first ? `${WINDOW_NAMES[first[0]] ?? spanName(first[0]) ?? first[0]}: ${Math.round(first[1].utilization * 100)}%` : ''}${paced}${spent}`.trim();
     // the pacer slowing down or pausing shows on the tab too
     tray.dataset.pace = pace && pace.mode !== 'off' ? worst()!.state : '';
   };
@@ -350,7 +350,7 @@ function initUsage() {
           const tr = el('tr');
           const bar = el('td');
           bar.append(meter(w.utilization));
-          tr.append(el('td', undefined, WINDOW_NAMES[k] ?? k.replace(/^window_(\d+)m$/, (_, m) => `${Math.round(Number(m) / 60)}-hour`)), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
+          tr.append(el('td', undefined, WINDOW_NAMES[k] ?? spanName(k) ?? k), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
           table.append(tr);
         }
         parts.push(table);

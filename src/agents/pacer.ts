@@ -112,7 +112,14 @@ export function readPace(limits: { windows: Record<string, Window>; at: number }
 }
 
 const WINDOW_NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', spend_day: "today's spending", spend_month: "this month's spending" };
-export const windowName = (w: string) => WINDOW_NAMES[w] ?? `weekly ${w.replace(/^seven_day_/, '')}`;
+/** A window Claude Code or Codex names only by its length (window_43200m): 30-day, 12-hour. */
+export function spanName(w: string): string | undefined {
+  const m = /^window_(\d+)m$/.exec(w);
+  if (!m) return undefined;
+  const mins = Number(m[1]);
+  return mins % 1440 === 0 ? `${mins / 1440}-day` : mins % 60 === 0 ? `${mins / 60}-hour` : `${mins}-minute`;
+}
+export const windowName = (w: string) => WINDOW_NAMES[w] ?? spanName(w) ?? `weekly ${w.replace(/^seven_day_/, '')}`;
 
 const clock = (ms: number) => {
   const d = new Date(ms);
