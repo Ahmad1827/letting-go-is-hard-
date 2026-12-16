@@ -73,6 +73,8 @@ export async function startConsole(office) {
     output: process.stdout,
     history,
     historySize: 500,
+    // Esc closes a panel: not half a second later
+    escapeCodeTimeout: 50,
     completer(line) {
       const word = line.split(/\s+/).pop() ?? '';
       const pool = word.startsWith('@') ? names().map((n) => `@${n}`) : word.startsWith('/') ? [...OWN, ...LGIH].map((x) => `/${x}`) : names();
