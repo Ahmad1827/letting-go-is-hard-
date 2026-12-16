@@ -2044,7 +2044,7 @@ export class RealCrew implements Crew {
           this.bridge.answer(agentId, msg.requestId, true, msg.input);
         } else if (researching) {
           // asked by the owner: the pitch is only how the job starts, no approval needed
-          const why = s.chatting && !s.asker ? `Not yet: end with the pitch block describing the job and you'll start on it right away, no approval needed.` : `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`;
+          const why = (s.chatting && !s.asker) || !this.pitching ? `Not yet: end with the pitch block describing the job and you'll start on it right away, no approval needed.` : `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`;
           this.bridge.answer(agentId, msg.requestId, false, msg.input, why);
           this.note(agentId, `(tried to ${text} while researching; told no)`);
         } else if (this.autoApprove) {
