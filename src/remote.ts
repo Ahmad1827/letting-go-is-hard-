@@ -82,6 +82,8 @@ function summary(a: AgentView) {
     engineId: a.status.engine,
     harness: eng ? harnessName(eng) : 'Claude Code',
     model: a.model,
+    skills: a.skills,
+    ideas: a.status.ideas,
     team: team?.name ?? null,
     role: a.role ?? null,
     tokens: a.usage?.tokens ?? 0,
