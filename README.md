@@ -453,8 +453,13 @@ and add a test for it            plain text goes on to whoever you last talked t
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
 
-Tab completes names and commands, and the history is kept. Messages are about the project
-you're in (the folder `lgih` runs in, when it's a git repo or under the projects folder).
+Tab completes names and commands, and the history is kept.
+
+**Work happens in the folder you're in.** Messages are about the folder `lgih` runs in (any
+folder but your home folder or the projects folder itself), and a job about it is done right
+there, the way Claude Code works: files changed in place and left uncommitted for you to look
+at, nothing of yours committed, stashed or undone, no branch of its own. Anything else still
+gets its own branch in a worktree.
 
 **One-off commands** do the same for scripts: `lgih status`, `lgih log dana -f`, `lgih watch`,
 `lgih tell dana ...`, `lgih approve`, `lgih pitch approve`, `lgih team new Backend --manager
