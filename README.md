@@ -406,10 +406,17 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 
 ## The terminal
 
-The office works from any terminal too, while the app runs. Settings → *The terminal* →
-*Install lgih* puts the `lgih` command on your PATH (`~/.local/bin`; on Windows, the user's
-WindowsApps folder). It runs on Node, or on the app's own when there's none, and stays at the
-app's version.
+The office works from any terminal too. Settings → *The terminal* → *Install lgih* puts the
+`lgih` command on your PATH (`~/.local/bin`; on Windows, the user's WindowsApps folder). It runs
+on Node, or on the app's own when there's none, and stays at the app's version.
+
+**You don't need to open the app.** When the office isn't running, any `lgih` command (and your
+agents' office tools) starts it in the background, with no window, and goes on once it's ready.
+`lgih show` opens the window, `lgih quit` closes the office (everyone picks up where they were
+next time; `--finish` lets approved jobs finish first), and `lgih start` just starts it.
+Settings can also start it hidden when you log in, and make closing the window keep it running
+(*Closing* → *Keep the office running in the background*). Hidden, the office runs exactly as
+it does on screen. `--no-start` (or `LETTING_GO_NO_START=1`) stops lgih starting it.
 
 **`lgih` on its own** is the office in your terminal: everyone's work streams past above where
 you type, each person in a colour of their own (their messages, tool calls, results), and
@@ -466,8 +473,9 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `acp.mjs` (the Agent Client Protocol, shared by `antigravity.mjs` and `gemini.mjs`), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices, an engine's own login folder).
 - `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
 - `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
-- `electron/terminal.mjs`: puts lgih on the PATH and adds its MCP server to your own agents.
-- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console, watching, waiting, the MCP server and setup.
+- `electron/terminal.mjs`: puts lgih on the PATH (with how to start the app) and adds its MCP server to your own agents.
+- `electron/login.mjs`: starting the office hidden when you log in.
+- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console, watching, waiting, starting the office, the MCP server and setup.
 - `plugin/letting-go/`: the Claude Code plugin (listed in `.claude-plugin/marketplace.json`).
 - `scripts/terminal-check.mjs`: runs lgih and its MCP server against a stand-in office (`node scripts/terminal-check.mjs`).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.
