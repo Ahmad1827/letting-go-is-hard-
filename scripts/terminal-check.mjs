@@ -252,7 +252,7 @@ inside.kill();
 // ---------------------------------------------------------------- the console's panels and bar
 
 console.log('console panels:');
-const { peoplePanel } = await import('../bin/lib/panels.mjs');
+const { peoplePanel, skillsPanel } = await import('../bin/lib/panels.mjs');
 const { fit, visible } = await import('../bin/lib/screen.mjs');
 check(visible(fit('\x1b[1mabcdefghij\x1b[0m', 6)) === 6 && visible('\x1b[32mok\x1b[0m') === 2, 'lines are cut to the width they show at, colours left out of the count');
 const calls = [];
@@ -297,6 +297,15 @@ people.key(undefined, { name: 'escape' });
 check(shut === 1 && calls.some(([m, p]) => m === 'engine' && p.agent === 'bob' && p.engine === 'codex'), 'e moves them to the next engine, and closing sends it straight away');
 people.key(undefined, { name: 's' });
 check(skillsFor?.id === 'bob', 's opens their skills');
+const sk = skillsPanel(ui, staff[1]);
+await new Promise((r) => setTimeout(r, 10));
+check(sk.lines(100).some((l) => /\[x\] pdf/.test(l)) && sk.lines(100).some((l) => /\[ \] docx/.test(l)), 'Skills shows what’s installed, with what they have ticked');
+for (const ch of 'xls') sk.key(ch, { name: ch });
+check(sk.lines(100).filter((l) => /\[.\]/.test(l)).length === 1, 'typing filters the list (by name too)');
+sk.key(' ', { name: 'space' });
+sk.key(undefined, { name: 'return' });
+check(calls.some(([m, p]) => m === 'skills.set' && p.skills.join() === 's1,s3') && shut === 2, 'space picks, Enter saves exactly what’s ticked');
+
 server.close();
 for (const c of clients) c.sock.destroy();
 console.log(problems.length ? `\n${problems.length} wrong` : '\nAll good');
