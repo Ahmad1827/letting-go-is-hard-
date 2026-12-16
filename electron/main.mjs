@@ -30,6 +30,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win = null;
 /** The window is hidden while agents finish their jobs. */
 let inBackground = false;
+/** Started with --hidden (by lgih, or at login): the office runs without a window until it's asked for. */
+const startHidden = process.argv.includes('--hidden');
 let closing = false;
 
 function createWindow() {
@@ -52,7 +54,9 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!startHidden) win.show();
+  });
 
   // the office is the whole app: links open in the real browser, the window never navigates away
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -292,8 +296,10 @@ app.on('before-quit', () => {
   flushSpend();
 });
 
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv) => {
   if (!win) return;
+  // lgih starting an office that's already running: nothing to show
+  if (argv.includes('--hidden')) return;
   if (inBackground) {
     inBackground = false;
     win.webContents.send('app:background', false);
