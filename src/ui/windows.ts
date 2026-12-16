@@ -27,7 +27,13 @@ type Bridge = {
     keyInfo(ids: string[]): Promise<Record<string, KeyInfo>>;
     signIn(e: EngineConfig): Promise<{ ok: boolean }>;
   };
+  terminal?: {
+    status(): Promise<{ cli: CliStatus; tools: Record<string, boolean | null> }>;
+    install(): Promise<CliStatus>;
+    connect(id: string): Promise<{ ok: boolean; text: string }>;
+  };
 };
+interface CliStatus { installed: boolean; path: string; onPath: boolean; version: string | null }
 const office = () => (window as { office?: Bridge }).office;
 /** Windows or not: Antigravity installs with a different command on each. */
 const onWindows = /win/i.test(navigator.platform);
@@ -707,6 +713,7 @@ function initSettings() {
       void Promise.all([...typedKeys].map(([id, key]) => b?.setKey(id, key))).then(() => bus.emit('settings:save', draft));
       w.hide();
     };
+    const terminalBox = terminalSection();
     form.append(
       el('h4', undefined, 'Projects'),
       el('label', undefined, 'Folder whose sub-folders are your projects'),
@@ -734,6 +741,8 @@ function initSettings() {
       el('p', 'hint', 'To keep pitches cheap, looking for an idea uses this model (when their engine has it), with no MCP servers, subagents or web searches, and a ready-made summary of your projects. Approved work runs on their own model (or the one matched to the job, above), with the MCP servers and subagents the settings above allow.'),
       el('h4', undefined, 'Hand-offs'),
       handoffBox,
+      el('h4', undefined, 'The terminal'),
+      terminalBox,
       el('h4', undefined, 'Closing with work in progress'),
       radios('onclose', draft.onClose, [['ask', 'Ask me'], ['finish', 'Let them finish in the background'], ['stop', 'Stop them and close']], (v) => (draft.onClose = v)),
       buttons,
@@ -899,4 +908,77 @@ export function initWindows() {
   bus.on('teams', (list: Team[]) => (teams = list));
   initSettings();
   initBoard();
+}
+
+/**
+ * Settings → The terminal: the lgih command on the PATH, and the office's tools
+ * (lgih mcp) in the agents you use in your own terminal.
+ */
+function terminalSection() {
+  const box = el('div', 'terminal-setup');
+  const b = office()?.terminal;
+  box.append(
+    el('p', 'hint', 'Your office from any terminal: lgih on its own streams everyone’s work and lets you talk to them (@name), and lgih task, approve, pitch and the rest do the rest (lgih help lists it all). It talks to this app while it runs.'),
+  );
+  if (!b) {
+    box.append(el('p', 'hint', 'Only in the desktop app.'));
+    return box;
+  }
+  const cliLine = el('p', 'hint', 'Checking...');
+  const install = el('button', undefined, 'Install lgih');
+  install.type = 'button';
+  const cliRow = el('div', 'buttons');
+  cliRow.append(install, cliLine);
+  const tools = el('div', 'buttons');
+  const toolHint = el('p', 'hint', '');
+  box.append(
+    cliRow,
+    el('p', 'hint', 'Your own agents can use the office too: add its tools to them and they can hand jobs to your office’s agents and wait for the result (approving stays with you). Agents working inside the office never get them.'),
+    tools,
+    toolHint,
+    el('p', 'hint', 'For Claude Code there’s also a plugin with /office commands: in Claude Code, /plugin marketplace add Ahmad1827/letting-go-is-hard- then /plugin install letting-go@letting-go-is-hard.'),
+  );
+  const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+  const showCli = (c: CliStatus) => {
+    install.textContent = c.installed ? 'Update lgih' : 'Install lgih';
+    cliLine.textContent = c.installed
+      ? `Installed: ${c.path}${c.onPath ? '' : `. Its folder isn’t on your PATH yet: add ${c.path.replace(/[\\/][^\\/]+$/, '')} to it, or run it by its full path.`}`
+      : `Puts the lgih command in ${c.path.replace(/[\\/][^\\/]+$/, '')}.`;
+  };
+  const showTools = (st: Record<string, boolean | null>) => {
+    tools.replaceChildren();
+    for (const [id, has] of Object.entries(st)) {
+      const btn = el('button', undefined, has ? `✓ ${NAMES[id]}` : `Add to ${NAMES[id]}`);
+      btn.type = 'button';
+      btn.disabled = has === null || has === true;
+      btn.title = has === null ? `${NAMES[id]} isn’t installed here` : has ? `${NAMES[id]} has the office’s tools` : '';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        toolHint.textContent = `Adding to ${NAMES[id]}...`;
+        const r = await b.connect(id);
+        toolHint.textContent = r.text;
+        toolHint.className = r.ok ? 'hint ok' : 'hint error';
+        void refresh();
+      };
+      tools.append(btn);
+    }
+  };
+  // asking each agent takes a moment: an answer overtaken by a newer question is dropped
+  let asked = 0;
+  const refresh = async () => {
+    const mine = ++asked;
+    const st = await b.status();
+    if (mine !== asked) return;
+    showCli(st.cli);
+    showTools(st.tools);
+  };
+  install.onclick = async () => {
+    install.disabled = true;
+    asked++;
+    showCli(await b.install());
+    install.disabled = false;
+    void refresh();
+  };
+  void refresh();
+  return box;
 }
