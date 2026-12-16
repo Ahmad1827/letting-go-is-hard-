@@ -209,11 +209,11 @@ const TEAM_DONE = /^\s*TEAM DONE\s*$/m;
 const NEW_JOB = /^\s*NEW JOB\s*$/m;
 
 /** The owner's message to someone about the job they finished: answered in that job's own conversation. */
-const FOLLOW_UP = (text: string, idea: Idea) => `${text}
+const FOLLOW_UP = (text: string, idea: Idea, workers: string[] = []) => `${text}
 
 (${OWNER} is talking to you about the job you finished here. For reference:
 ${jobBrief(idea)}
-Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
+Answer from what you did, and only change things if ${OWNER} asks you to.${workers.length ? ` If part of it is for ${workers.join(' or ')}, hand it out with an assign block: that's the only thing that starts them, and none of them is working on anything until you do. Never tell ${OWNER} someone is on it unless you've assigned it.` : ''} If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
 
 const PITCH_FORMAT = `\`\`\`pitch
 {"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"], "size": "<small | medium | large>"}
@@ -301,6 +301,20 @@ const RELAY_MS = 10 * 60_000;
 
 /** A manager ended a turn, the job isn't done, and no worker has a task: nothing would ever happen next. */
 const STALLED = (workers: string) => `(Office note: your turn ended, but nobody on your team has a task, so ${workers} are all waiting for you and nothing is happening. If you meant someone to do something, you haven't asked them yet: hand it out now with an assign block. If what's left is yours, carry on with it. If everything is merged and working, finish with your summary and TEAM DONE. Only if you need ${OWNER} to answer something first, say what in one line and stop.)`;
+
+/**
+ * A manager's words that count on a worker doing something: "waiting on Rick's crowd",
+ * "once Sam is done", "Rick is drawing the characters", "Rick's on the page".
+ */
+function waitsOn(text: string, workers: string[]) {
+  const shown = stripBlocks(text);
+  return workers.filter(Boolean).some((name) => {
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const before = new RegExp(String.raw`\b(?:wait(?:s|ing)?|until|once|after|depends? on|leaving it to|left (?:it )?to|over to)\b[^.!?\n]{0,40}\b${n}\b`, 'i');
+    const after = new RegExp(String.raw`\b${n}(?:'s| is| are| will| has)\s+(?:still\s+|now\s+|busy\s+)?(?:on|doing|drawing|working|building|making|writing|handling|finishing|taking|adding|fixing|painting|coding|started|got)\b`, 'i');
+    return before.test(shown) || after.test(shown);
+  });
+}
 
 /** Claude Code's own tools that only look. They're fine anywhere on the PC, apart from where secrets are kept. */
 const LOOK_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
@@ -1080,7 +1094,7 @@ export class RealCrew implements Crew {
       this.setPhase(s, 'work');
       s.followUp = text;
       this.reopenJob(s);
-      if (s.idea) message = content(FOLLOW_UP(text, s.idea), pictures);
+      if (s.idea) message = content(FOLLOW_UP(text, s.idea, this.crewOf(s)), pictures);
     } else if (!s.alive && (s.phase === 'idle' || s.phase === 'break') && !this.elsewhere(s, text) && this.followUp(agentId, text, pictures)) return;
     else if (!s.alive && s.phase === 'stopped' && s.idea && s.workCwd && s.role !== 'worker') {
       // Claude Code stopped mid-job: pick the job back up, with this message first
@@ -1147,6 +1161,12 @@ export class RealCrew implements Crew {
     if (team && s.role === 'manager' && !team.job && s.last?.job && s.last.team === team.id) team.job = s.last.job;
   }
 
+  /** A manager's workers by name, while their team has a job on (a finished one counts once reopened). */
+  private crewOf(s: Staff) {
+    const team = this.teamOf(s);
+    return team?.job && s.role === 'manager' ? team.workers.map((w) => this.nameOf(w)) : [];
+  }
+
   /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
   private elsewhere(s: Staff, text: string) {
     const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
@@ -1174,7 +1194,7 @@ export class RealCrew implements Crew {
     const team = this.teamOf(s);
     const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : last.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !last.idea.path);
     this.emitNow(agentId, 'thinking', `About "${last.idea.title}"`);
-    this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea), pictures), mode: this.workMode(last.mode) });
+    this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea, this.crewOf(s)), pictures), mode: this.workMode(last.mode) });
     return true;
   }
 
@@ -1451,7 +1471,8 @@ export class RealCrew implements Crew {
     const rows = [...this.staff].filter(([id]) => id !== agentId).map(([id, o]) => {
       const team = this.teamOf(o);
       const role = team ? `${o.role === 'manager' ? 'manager' : 'worker'} on ${team.name}` : 'on their own';
-      const doing = o.held ? 'on hold' : o.idea && (o.phase === 'work' || o.phase === 'standby') ? `working on "${short(o.idea.title, 50)}" (${o.idea.project})` : o.phase === 'work' ? 'working' : o.phase === 'research' ? 'looking around' : o.phase;
+      // a worker is only ever busy with a task handed out with an assign block: say plainly when there's none
+      const doing = o.held ? 'on hold' : team && o.role === 'worker' && o.phase !== 'home' ? (o.assignment ? `on a task from ${this.nameOf(team.manager)}: "${short(o.assignment, 80)}"` : `no task, waiting for ${this.nameOf(team.manager)} to hand one out with an assign block`) : o.idea && o.phase === 'work' ?`working on "${short(o.idea.title, 50)}" (${o.idea.project})` : o.phase === 'work' ? 'working' : o.phase === 'research' ? 'looking around' : o.phase;
       return `${this.nameOf(id)} (${role}, ${doing})`;
     });
     return rows.length ? `(Who else is in the office: ${rows.join('; ')}.)` : '';
@@ -1495,11 +1516,29 @@ export class RealCrew implements Crew {
         // the owner's request passed on: only if the owner did just ask them something
         const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
         if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
-        for (const id of targets) (asked ? this.relay(agentId, id, raw.text, asked) : this.deliver(agentId, id, raw.text, raw.fyi === true));
+        for (const id of targets) {
+          if (asked) this.relay(agentId, id, raw.text, asked);
+          else if (this.handsOut(agentId, id)) {
+            // a manager telling a worker with nothing to do is asking them to do it: a tell never starts anyone, a task does
+            const w = this.staff.get(id)!;
+            this.note(agentId, `(told ${w.name}, who had no task: handed it to them as one)`);
+            void this.assign(team!, id, raw.text);
+            this.send(agentId, `(Office note: ${w.name} had no task, so your message went to them as one and they're starting on it now. Next time hand work out with an assign block: a tell to a worker with no task wakes nobody.)`);
+          } else this.deliver(agentId, id, raw.text, raw.fyi === true);
+        }
       } catch {
         this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
       }
     }
+  }
+
+  /** A manager with a job on talking to one of their own workers who has no task, isn't held and isn't gone home. */
+  private handsOut(fromId: string, toId: string) {
+    const me = this.staff.get(fromId);
+    const w = this.staff.get(toId);
+    const team = me && this.teamOf(me);
+    if (!me || !w || !team?.job || me.role !== 'manager' || team.manager !== fromId) return false;
+    return team.workers.includes(toId) && !w.assignment && !w.held && w.phase !== 'home';
   }
 
   /** They asked for a plugin to be installed. */
@@ -2239,6 +2278,13 @@ export class RealCrew implements Crew {
         // handed out more of it: carry on as a team job until it's merged again
         if (TEAM_DONE.test(msg.text)) return this.teamDone(team, msg.text);
         if (team.workers.some((w) => this.staff.get(w)?.assignment)) return this.show(agentId, 'standby');
+        // "waiting on Rick", "Rick is on the crowd": but nobody was handed anything, so nothing would ever come
+        if (!s.stalled && waitsOn(msg.text, team.workers.map((w) => this.nameOf(w)))) {
+          s.stalled = true;
+          this.note(agentId, 'Said they were waiting on a teammate who has no task; asked to hand it out');
+          this.send(agentId, STALLED(team.workers.map((w) => this.nameOf(w)).join(', ')));
+          return this.show(agentId, 'thinking');
+        }
       }
       return this.endFollowUp(agentId, s, msg.text);
     }
@@ -2525,10 +2571,11 @@ function rel(p: unknown, root: string) {
  */
 function readOnlyCommand(tool: string, input: Record<string, unknown>) {
   if (tool !== 'Bash') return false;
-  const cmd = String(input.command ?? '').replace(/\d?>\s*\/dev\/null/g, '');
-  if (/[>`]|\$\(|-exec|-delete|-fprint|--output/.test(cmd)) return false;
-  const LOOK = /^(ls|dir|cat|head|tail|wc|pwd|cd|echo|find|fd|locate|where|which|whereis|realpath|readlink|es|tree|file|stat|du|grep|rg|uniq|for|do|done|git (log|status|show|diff|ls-files|rev-parse|remote -v)|claude plugins? (list|details|marketplace list)|curl -s "http:\/\/127\.0\.0\.1:\d+\/(shot|windows)\?[^"\s]*")(\s|$)/;
-  return cmd.split(/&&|\|\||[;|\n]/).every((part) => !part.trim() || LOOK.test(part.trim()));
+  const cmd = String(input.command ?? '').replace(/\d?>\s*\/dev\/null|\d>&\d/g, '');
+  if (/[>`]|\$\(|-exec|-delete|-fprint|--output|\bsort\b[^|;&\n]*\s-o/.test(cmd)) return false;
+  const LOOK = /^(ls|dir|cat|head|tail|wc|pwd|cd|echo|find|fd|locate|where|which|whereis|realpath|readlink|es|tree|file|stat|du|grep|rg|uniq|sort|cut|tr|nl|basename|dirname|for|do|done|git (log|status|show|diff|ls-files|rev-parse|remote -v)|claude plugins? (list|details|marketplace list)|curl -s "http:\/\/127\.0\.0\.1:\d+\/(shot|windows)\?[^"\s]*")(\s|$)/;
+  // a | or ; inside quotes (grep "a|b") is part of a pattern, not a new command
+  return cmd.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/[|;&\n]/g, ' ')).split(/&&|\|\||[;|\n]/).every((part) => !part.trim() || LOOK.test(part.trim()));
 }
 
 /** Where a tool call sends the character, and a log line for it. */

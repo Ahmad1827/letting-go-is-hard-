@@ -175,7 +175,10 @@ its chip, a small form (goal, decisions, done when) that adds a HANDOFF.md to th
 Give the team a task, or leave it empty and, if you give them nothing for a few minutes,
 the manager researches and pitches an idea big enough for the team. Once the work starts:
 
-- The manager plans it and hands each worker a piece.
+- The manager plans it and hands each worker a piece. Nobody waits on a worker who was never
+  handed anything: a manager's message to a worker with no task becomes that worker's task, and
+  a manager who says they're waiting on someone with nothing to do (during the job, or when you
+  ask about it afterwards) is told to hand it out.
 - Each worker builds on their own branch, started from the team's branch, and reports
   back when done. Workers wait at their desks between tasks.
 - The manager reviews their work, merges it into the team branch, runs the checks, and
@@ -452,6 +455,9 @@ and add a test for it            plain text goes on to whoever you last talked t
 /watch backend                   only some people, or a team    /detail: everything
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
+
+A line that starts with `lgih` runs as that command (`lgih team new alpha --manager Dana --workers Rick`),
+the same as with a slash, and `/teams` is `/team`.
 
 Tab completes names and commands, and the history is kept.
 
