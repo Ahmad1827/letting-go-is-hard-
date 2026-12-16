@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('office', {
     onWorkingQuery: (count) => ipcRenderer.on('app:working?', () => ipcRenderer.send('app:working', count())),
     /** The window was hidden to let agents finish (true) or brought back (false). */
     onBackground: (cb) => ipcRenderer.on('app:background', (_e, on) => cb(on)),
+    /** The window is on screen (true) or hidden (false), whatever the reason: the office runs either way. */
+    onVisible: (cb) => ipcRenderer.on('app:visible', (_e, on) => cb(on)),
     /** Everyone has finished while in the background. */
     allDone: () => ipcRenderer.send('app:all-done'),
   },

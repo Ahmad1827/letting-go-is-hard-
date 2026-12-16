@@ -57,6 +57,10 @@ function createWindow() {
   win.once('ready-to-show', () => {
     if (!startHidden) win.show();
   });
+  // a hidden window gets almost no animation frames: the office runs on timers until it's shown (OfficeScene)
+  win.on('show', () => win.webContents.send('app:visible', true));
+  win.on('hide', () => win.webContents.send('app:visible', false));
+  win.webContents.on('did-finish-load', () => win.webContents.send('app:visible', win.isVisible()));
 
   // the office is the whole app: links open in the real browser, the window never navigates away
   win.webContents.setWindowOpenHandler(({ url }) => {

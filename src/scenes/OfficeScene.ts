@@ -33,6 +33,7 @@ interface OfficeBridge {
     close(): void;
     onWorkingQuery(count: () => number): void;
     onBackground(cb: (on: boolean) => void): void;
+    onVisible?(cb: (on: boolean) => void): void;
     allDone(): void;
   };
 }
@@ -224,6 +225,7 @@ export class OfficeScene extends Phaser.Scene {
       this.crew.setBackground(on);
       this.dirty = true;
     });
+    this.office()?.app?.onVisible?.((on) => this.runHidden(!on));
     this.setupCamera();
 
     this.input.on('gameobjectdown', (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) => {
@@ -607,6 +609,24 @@ export class OfficeScene extends Phaser.Scene {
       });
     });
   }
+
+  /**
+   * A window that isn't on screen gets about one animation frame a second, which
+   * would all but stop the office (people walking, timers, what the panels and the
+   * terminal hear). Hidden, the game runs on timers at a modest rate instead;
+   * shown, it goes back to animation frames, in step with the screen.
+   */
+  private runHidden(hidden: boolean) {
+    // Phaser says the loop's timing can't change once running; asleep, it can (it reads both again on waking)
+    const loop = this.game.loop as unknown as { forceSetTimeOut: boolean; _target: number; sleep(): void; wake(seamless?: boolean): void };
+    if (loop.forceSetTimeOut === hidden) return;
+    loop.sleep();
+    loop.forceSetTimeOut = hidden;
+    if (hidden) this.shownTarget = loop._target;
+    loop._target = hidden ? 1000 / 15 : this.shownTarget;
+    loop.wake(true);
+  }
+  private shownTarget = 1000 / 60;
 
   // ---------------------------------------------------------------- staff
 
