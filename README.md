@@ -433,8 +433,10 @@ Ctrl+O or `/more` shows the rest), one line of steps each that updates as they w
 (every step and what it gave back).
 
 A status bar stays at the bottom: how many people, how many working, what's waiting for you,
-how much of the plan is used (and whether the office is slowing down), jobs shipped. Two small
-panels open above it, worked with the keyboard:
+how much of the plan is used (and whether the office is slowing down), jobs shipped. Above it,
+a line for each person working, Claude Code style: a spinner, what they're up to said a little
+sillier ("Dilly-dallying…", "Herding cats…"), how long they've been at it and this turn's tokens
+climbing. Two small panels open above those, worked with the keyboard:
 
 - **F2 (or `/people`)**: everyone, with their engine and model. ↑↓ chooses someone, ←→ changes
   their model, `e` their engine, `i` turns ideas on or off, `s` opens their skills, Enter talks
