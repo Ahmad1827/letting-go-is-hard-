@@ -43,6 +43,7 @@ ${c.bold('People')}
 ${c.bold('For other agents')}
   lgih mcp                         an MCP server: Claude Code, Codex or Antigravity can hand work to the office
                                    (tools: office_status, office_delegate, office_log, office_wait)
+  lgih setup [claude|codex|agy]    add those tools to them (all that are installed, without a name)
 
 ${c.bold('Options')}
   --project <dir>   what a message is about (default: this folder, if it's a project)

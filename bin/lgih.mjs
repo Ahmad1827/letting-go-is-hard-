@@ -22,6 +22,11 @@ async function main() {
   const { words, flags } = parse(process.argv.slice(2));
   const [cmd = '', ...rest] = words;
   if (flags.help || flags.h || cmd === 'help') return console.log(HELP);
+  // nothing to ask the office: the agents on this computer get its tools
+  if (cmd === 'setup') {
+    const { setup } = await import('./lib/setup.mjs');
+    return setup(words.slice(1));
+  }
   // an MCP server for another agent: it connects to the office for each request, so the app can come and go
   if (cmd === 'mcp') {
     const { serveMcp } = await import('./lib/mcp.mjs');
