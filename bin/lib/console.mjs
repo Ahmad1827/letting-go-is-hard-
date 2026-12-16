@@ -1,6 +1,7 @@
 // `lgih` on its own: the office in your terminal. Everyone's work streams past
-// above where you type, in their own colours, and a status bar sits at the
-// bottom. What you type goes to them:
+// above where you type, in their own colours; a status bar sits at the
+// bottom, F2 opens People
+// (engines, models, hiring) and F3 Skills. What you type goes to them:
 //   @dana fix the login bug        to Dana (or to a team, by its name)
 //   @dana @rick look at this        to both
 //   just text                       to whoever you last talked to (/to changes it)
@@ -11,6 +12,7 @@ import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
 import { pickFree, parse, run, words } from './commands.mjs';
 import { c, needsYou, who } from './render.mjs';
+import { peoplePanel, skillsPanel } from './panels.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
 
@@ -23,6 +25,9 @@ const HELP = `${c.bold('Talking')}
   /task <message>           a job for whoever is free (or someone new)
 ${c.bold('Seeing')}
   /status   /log <agent> [-n 40]   /watch <agent|team|all>   /quiet (less chatter)
+${c.bold('Panels')}
+  F2 or /people    who works here: engines, models, ideas, hire, let go
+  F3 or /skills [agent]    what someone may use
 ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
@@ -30,7 +35,7 @@ ${c.bold('People')}
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'quiet', 'clear', 'task'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'quiet', 'clear', 'task', 'people', 'skills'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
 
 export async function startConsole(office) {
@@ -40,6 +45,13 @@ export async function startConsole(office) {
   /** What the status bar shows, kept up to date from the office's events. */
   const first = await office.call('status');
   const state = { agents: first.agents, approvals: first.approvals, pitch: first.pitch, shipped: first.shipped, pace: first.pacer, autoApprove: first.autoApprove };
+  let engines = [];
+  const loadEngines = () =>
+    office
+      .call('engines')
+      .then((list) => (engines = list))
+      .catch(() => {});
+  await loadEngines();
 
   try {
     mkdirSync(HOME, { recursive: true });
@@ -70,8 +82,9 @@ export async function startConsole(office) {
   });
   const prompt = () => rl.setPrompt(`${target ? who(target) : c.bold('office')}${c.dim('›')} `);
 
-  /** Draw the prompt (with whatever they've typed so far) over the line it's on, never twice. */
+  /** Draw the prompt (with whatever they've typed so far) over the line it's on, never twice; not while a panel has the keys. */
   const redraw = () => {
+    if (screen.panel) return;
     prompt();
     readline.clearLine(process.stdout, 0);
     readline.cursorTo(process.stdout, 0);
@@ -86,6 +99,53 @@ export async function startConsole(office) {
     process.stdout.write(`${text}\n`);
     redraw();
   };
+
+  // ---- panels: they take the keys while open; F2 and F3 open them
+  const ui = {
+    office,
+    agents: () => state.agents,
+    get engines() {
+      return engines;
+    },
+    print,
+    refresh: () => screen.refresh(),
+    talkTo(name) {
+      target = name;
+    },
+    skills(agent) {
+      const eng = engines.find((e) => e.id === agent.engineId);
+      if (eng && !eng.skills) {
+        print(c.dim(`${agent.name} works in ${agent.harness}, which has no skills to pick (only Claude Code has).`));
+        return ui.close();
+      }
+      open(skillsPanel(ui, agent));
+    },
+    close() {
+      screen.panel?.done?.();
+      screen.close();
+      redraw();
+    },
+  };
+  function open(panel) {
+    readline.clearLine(process.stdout, 0);
+    readline.cursorTo(process.stdout, 0);
+    screen.open(panel);
+  }
+  function openPeople() {
+    void loadEngines().then(() => screen.refresh());
+    open(peoplePanel(ui));
+  }
+  /** Skills for someone: who's named, or who you're talking to, or the only one; otherwise pick in People. */
+  function openSkills(name) {
+    const key = String(name ?? target ?? '').replace(/^@/, '').toLowerCase();
+    const a = key ? state.agents.find((x) => x.id === key || x.name.toLowerCase().startsWith(key)) : state.agents.length === 1 ? state.agents[0] : null;
+    if (key && !a) throw new Said(`Nobody called “${name ?? target}”.`);
+    if (!a) {
+      openPeople();
+      return print(c.dim('Whose skills? Choose someone and press s.'));
+    }
+    ui.skills(a);
+  }
 
   let latest = null;
   const watchAgain = async () => {
@@ -103,16 +163,30 @@ export async function startConsole(office) {
     else if (event === 'pace') state.pace = data;
     else if (event === 'autoapprove') state.autoApprove = data;
     else return;
-    screen.draw();
+    if (screen.panel) screen.refresh();
+    else screen.draw();
   });
 
-  console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · /help · Ctrl+D to leave`)}`);
+  console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
   console.log(peopleLines(first));
   screen.start();
   redraw();
 
-  // (readline clears below the prompt as it redraws the line: the bar goes back)
-  process.stdin.on('keypress', () => screen.draw());
+  // the panels and their keys go before readline's: while one is open, readline doesn't hear a thing
+  const input = process.stdin;
+  const theirs = input.listeners('keypress');
+  input.removeAllListeners('keypress');
+  input.on('keypress', (str, key) => {
+    try {
+      if (screen.panel) return screen.panel.key(str, key ?? {});
+      if (key?.name === 'f2') return openPeople();
+      if (key?.name === 'f3') return openSkills();
+    } catch (e) {
+      return print(e instanceof Said ? c.red(e.message) : c.red(String(e?.stack ?? e)));
+    }
+    for (const l of theirs) l.call(input, str, key);
+    screen.draw();
+  });
   process.stdout.on('resize', () => {
     screen.resized();
     redraw();
@@ -120,6 +194,7 @@ export async function startConsole(office) {
   process.on('exit', () => screen.end());
 
   office.onClose(() => {
+    if (screen.panel) screen.close();
     print(c.red('The office closed.'));
     screen.end();
     process.exit(0);
@@ -154,6 +229,10 @@ export async function startConsole(office) {
         case 'clear':
           process.stdout.write('\x1b[2J\x1b[H');
           return screen.draw();
+        case 'people':
+          return openPeople();
+        case 'skills':
+          return openSkills(rest[0]);
         case 'to': {
           if (!rest[0]) {
             target = null;
@@ -259,7 +338,7 @@ function projectHere(st) {
 /** Who works here, a line each: the console's opening. */
 function peopleLines(s) {
   const out = [];
-  if (!s.agents.length) out.push(c.dim('Nobody works here yet: /hire brings someone in.'));
+  if (!s.agents.length) out.push(c.dim('Nobody works here yet: F2 (or /hire) brings someone in.'));
   for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${a.model}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
   out.push(...needsYou(s));
   return out.join('\n');
@@ -283,7 +362,7 @@ function statusBar(st, w) {
   if (st.autoApprove) parts.push(c.dim('auto-approve'));
   if (st.shipped) parts.push(c.dim(`✔ ${st.shipped} shipped`));
   const left = ` ${parts.join(c.dim(' · '))}`;
-  const right = `${c.dim('/help')} `;
+  const right = `${c.dim('F2 people · F3 skills · /help')} `;
   const gap = w - visible(left) - visible(right);
   const line = gap >= 2 ? `${left}${' '.repeat(gap)}${right}` : fit(left, w);
   // a strip of its own: a darker background, kept under every colour change
