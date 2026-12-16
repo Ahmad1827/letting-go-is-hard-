@@ -234,7 +234,7 @@ export class OfficeScene extends Phaser.Scene {
       const a = this.agents.get(id);
       if (a) this.cameras.main.pan(a.sprite.x, a.sprite.y - 40, 500, 'Sine.easeInOut');
     });
-    bus.on('hire', () => this.hire());
+    bus.on('hire', (opts?: { engine?: string; model?: string; done?: (id: string | null) => void }) => this.hire(opts));
     bus.on('shutdown', (done: () => void) => {
       this.save();
       this.frozen = true;
@@ -606,12 +606,13 @@ export class OfficeScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- staff
 
-  private hire() {
+  /** Hire someone (on an engine and model, if asked); `done` hears who, once they're on the floor, or null if there's no room. */
+  private hire(opts: { engine?: string; model?: string; done?: (id: string | null) => void } = {}) {
     // desks and people are reserved now; the agent only appears once the doors open
     const taken = new Set(this.hired.values());
     const desk = desks.find((d) => !taken.has(d.id));
     const castIdx = CAST.findIndex((c) => !this.hired.has(c.name.toLowerCase()));
-    if (!desk || castIdx < 0) return;
+    if (!desk || castIdx < 0) return opts.done?.(null);
     const { name } = CAST[castIdx];
     const id = name.toLowerCase();
     this.hired.set(id, desk.id);
@@ -622,6 +623,9 @@ export class OfficeScene extends Phaser.Scene {
       this.agents.set(id, new Agent(this, id, name, `person${castIdx}`, desk, ELEVATORS[at]));
       this.note(id, `${name} arrived on the floor`);
       this.crew.begin(id, name);
+      if (opts.engine) this.crew.setEngine(id, opts.engine);
+      if (opts.model) this.crew.setModel(id, opts.model);
+      opts.done?.(id);
     });
   }
 
@@ -890,11 +894,14 @@ export class OfficeScene extends Phaser.Scene {
   private term(id: string, line: TermLine) {
     const a = this.agents.get(id);
     if (!a) return;
-    a.term.push({ ...line, n: this.termN++, t: Date.now() });
+    const entry = { ...line, n: this.termN++, t: Date.now() };
+    a.term.push(entry);
     if (a.term.length > TERM_LINES) a.term.shift();
     this.dirty = true;
     // open terminals show it now rather than with the next office update
     bus.emit('term:line', id);
+    // and so does anyone watching from a terminal outside the app (remote.ts)
+    bus.emit('term:entry', { id, name: a.name, entry });
   }
 
   private pushApprovals() {
