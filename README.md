@@ -134,7 +134,8 @@ they start straight away, on its own branch. Settings → Approvals → *Ask me 
    even hand out more of it to the team). Ask for something new and they start on that instead.
    A plain question to someone with nothing on just gets an answer, not a pitch.
 
-*Auto-approve (let go)* approves pitches and commands without asking.
+*Auto-approve everything they ask for (let go)* approves commands (and, when pitches are on, pitches)
+without asking.
 
 **Hand-offs.** When you've made something outside the office (art from another Claude
 session, a design, a script) and want it built into a project, hand it over instead of
@@ -339,8 +340,9 @@ together, tagged by name. A message there goes to the whole team and the manager
 what happens; start with `@Name` for one person. Everyone in the office can talk to
 everyone else, on a team or not (a ```` ```tell ```` block the office delivers, to a name,
 `team` or `everyone`): each session starts with a list of who's around and what they're on.
-Someone free who gets a question is started up to answer it; a colleague's request is never
-an approval, so new work still comes to you as a pitch. Inside a team the manager has the
+Someone free who gets a question is started up to answer it. When you ask someone to get a
+colleague to do something, they pass it on as your request, and the colleague does it as if you'd
+asked; with pitches on, anything else a colleague asks for comes to you as a pitch. Inside a team the manager has the
 final say. Someone sending more than 12 messages in 10 minutes is told to wrap it up. Windows can be
 dragged, resized and minimized, and the history is kept between runs.
 
