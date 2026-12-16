@@ -404,6 +404,56 @@ Outside it's always night: the 1990s skyline with lit windows, across the river.
 Closing the window turns the lights off room by room (Ahmad's office last), leaves the
 CRTs glowing, and says goodbye before the app quits. Running agents are stopped first.
 
+## The terminal
+
+The office works from any terminal too, while the app runs. Settings → *The terminal* →
+*Install lgih* puts the `lgih` command on your PATH (`~/.local/bin`; on Windows, the user's
+WindowsApps folder). It runs on Node, or on the app's own when there's none, and stays at the
+app's version.
+
+**`lgih` on its own** is the office in your terminal: everyone's work streams past above where
+you type, each person in a colour of their own (their messages, tool calls, results), and
+approvals, questions and pitches show the moment they wait for you.
+
+```
+@dana fix the login bug          to Dana (a team's name: the whole team; @all: everyone)
+and add a test for it            plain text goes on to whoever you last talked to
+/approve dana                    /deny, /answer, /pitch approve | reject | instead ...
+/task make the README clearer    a job for whoever is free, or someone new
+/watch backend                   only some people, or a team    /quiet: less chatter
+/hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
+```
+
+Tab completes names and commands, and the history is kept. Messages are about the project
+you're in (the folder `lgih` runs in, when it's a git repo or under the projects folder).
+
+**One-off commands** do the same for scripts: `lgih status`, `lgih log dana -f`, `lgih watch`,
+`lgih tell dana ...`, `lgih approve`, `lgih pitch approve`, `lgih team new Backend --manager
+dana --workers rick,sam`, and `lgih help` for the rest; `--json` answers as JSON.
+`lgih task "..." --to dana --wait` stays until the job is done, showing the work, and ends with
+what they said, with an exit code that says how it went (0 done, 2 waiting for you, 3 still
+working).
+
+**Your own agents can use the office.** `lgih mcp` is an MCP server with four tools
+(`office_status`, `office_delegate`, `office_log`, `office_wait`), so Claude Code, Codex or
+Antigravity in your own terminal can hand jobs to the office's agents, wait for them and read
+what they did. Settings → *The terminal* adds it to each with a click (or `lgih setup`), using
+their own `mcp add` commands. For Claude Code there's also a plugin with `/letting-go:office`
+and `/letting-go:delegate`:
+
+```
+/plugin install letting-go --marketplace Ahmad1827/letting-go-is-hard-
+```
+
+Approving stays with you: there's no tool for an agent to approve what an office agent asks.
+Agents working inside the office never get these tools, so it can't end up giving work to
+itself. The tools cost a few hundred tokens of context, and only where they're added.
+
+The app listens for the terminal on a port of this computer only, behind a password it keeps
+in `~/.letting-go/remote.json`, a file only you can read; it changes every time the app starts.
+On Linux, while the app shows a dialog it can't answer the terminal: lgih says so rather than
+hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't reach it).
+
 ## Layout
 
 - `electron/main.mjs`: the desktop window.
@@ -415,6 +465,11 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 - `scripts/gateway-check.mjs`: runs the real Claude Code through the gateway against stand-in providers (`node scripts/gateway-check.mjs`).
 - `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `acp.mjs` (the Agent Client Protocol, shared by `antigravity.mjs` and `gemini.mjs`), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices, an engine's own login folder).
 - `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
+- `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
+- `electron/terminal.mjs`: puts lgih on the PATH and adds its MCP server to your own agents.
+- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console, watching, waiting, the MCP server and setup.
+- `plugin/letting-go/`: the Claude Code plugin (listed in `.claude-plugin/marketplace.json`).
+- `scripts/terminal-check.mjs`: runs lgih and its MCP server against a stand-in office (`node scripts/terminal-check.mjs`).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.
 - `electron/projects.mjs`, `electron/preload.cjs`: read-only scan of the projects folder, exposed to the page.
 - `scripts/dev.mjs`: starts Vite and opens Electron on it.
