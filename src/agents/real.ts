@@ -778,12 +778,8 @@ export class RealCrew implements Crew {
       this.note(agentId, `Back to reading ${s.parcel.name}`);
       this.plan(agentId);
     } else if ((phase === 'queued' || phase === 'pitching') && s.idea) {
-      // still has the idea: straight back in line
-      this.setPhase(s, 'queued');
-      s.place = 0;
-      this.line.push(agentId);
-      this.note(agentId, `Still has the idea for ${s.idea.project}, waiting to see ${OWNER}`);
-      this.refreshLine();
+      // still has the idea: straight back in line (or, with pitches off, to work)
+      this.pitchOrStart(agentId, `Still has the idea for ${s.idea.project}, waiting to see ${OWNER}`);
     } else if (phase === 'research' && s.session?.cwd === '' && s.orders) {
       // working out what the owner asked: same conversation, so they still know what they'd looked at
       this.research(agentId, RESUME_RESEARCH);
