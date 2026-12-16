@@ -2571,10 +2571,11 @@ function rel(p: unknown, root: string) {
  */
 function readOnlyCommand(tool: string, input: Record<string, unknown>) {
   if (tool !== 'Bash') return false;
-  const cmd = String(input.command ?? '').replace(/\d?>\s*\/dev\/null/g, '');
-  if (/[>`]|\$\(|-exec|-delete|-fprint|--output/.test(cmd)) return false;
-  const LOOK = /^(ls|dir|cat|head|tail|wc|pwd|cd|echo|find|fd|locate|where|which|whereis|realpath|readlink|es|tree|file|stat|du|grep|rg|uniq|for|do|done|git (log|status|show|diff|ls-files|rev-parse|remote -v)|claude plugins? (list|details|marketplace list)|curl -s "http:\/\/127\.0\.0\.1:\d+\/(shot|windows)\?[^"\s]*")(\s|$)/;
-  return cmd.split(/&&|\|\||[;|\n]/).every((part) => !part.trim() || LOOK.test(part.trim()));
+  const cmd = String(input.command ?? '').replace(/\d?>\s*\/dev\/null|\d>&\d/g, '');
+  if (/[>`]|\$\(|-exec|-delete|-fprint|--output|\bsort\b[^|;&\n]*\s-o/.test(cmd)) return false;
+  const LOOK = /^(ls|dir|cat|head|tail|wc|pwd|cd|echo|find|fd|locate|where|which|whereis|realpath|readlink|es|tree|file|stat|du|grep|rg|uniq|sort|cut|tr|nl|basename|dirname|for|do|done|git (log|status|show|diff|ls-files|rev-parse|remote -v)|claude plugins? (list|details|marketplace list)|curl -s "http:\/\/127\.0\.0\.1:\d+\/(shot|windows)\?[^"\s]*")(\s|$)/;
+  // a | or ; inside quotes (grep "a|b") is part of a pattern, not a new command
+  return cmd.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/[|;&\n]/g, ' ')).split(/&&|\|\||[;|\n]/).every((part) => !part.trim() || LOOK.test(part.trim()));
 }
 
 /** Where a tool call sends the character, and a log line for it. */
