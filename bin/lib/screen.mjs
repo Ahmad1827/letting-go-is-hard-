@@ -31,11 +31,12 @@ export function fit(s, n) {
 export const pad = (s, n) => `${s}${' '.repeat(Math.max(0, n - visible(s)))}`;
 
 /**
- * The screen. `bar()` gives the status bar's line; a panel ({height(),
- * lines(width)}) goes above it while open. On something that isn't a
- * terminal it does nothing, and the console prints as it always did.
+ * The screen. `bar()` gives the status bar's line; `live()` the lines just
+ * above it (who's working, as it happens); a panel ({height(), lines(width)})
+ * goes above those while open. On something that isn't a terminal it does
+ * nothing, and the console prints as it always did.
  */
-export function createScreen({ out = process.stdout, bar = () => '' } = {}) {
+export function createScreen({ out = process.stdout, bar = () => '', live = () => [] } = {}) {
   const tty = !!out.isTTY && process.env.TERM !== 'dumb' && !process.env.LGIH_PLAIN;
   let dock = 0;
   let panel = null;
@@ -69,18 +70,20 @@ export function createScreen({ out = process.stdout, bar = () => '' } = {}) {
   function draw() {
     if (!tty || !dock) return;
     const w = cols() - 1;
-    const lines = [...(panel ? panel.lines(w) : []), bar(w)];
+    const lines = [...(panel ? panel.lines(w) : []), ...live(w).slice(0, liveRows()), bar(w)];
     let s = '\x1b7';
     for (let i = 0; i < dock; i++) s += `\x1b[${rows() - dock + 1 + i};1H\x1b[2K${fit(lines[i] ?? '', w)}\x1b[0m`;
     write(`${s}\x1b8`);
   }
 
-  const wanted = () => (panel ? Math.min(panel.height(), rows() - 6) : 0) + 1;
+  /** The live lines get what's left after the panel, and never more than a few. */
+  const liveRows = () => Math.max(0, Math.min(live(cols() - 1).length, 6, rows() - 8 - (panel ? Math.min(panel.height(), rows() - 6) : 0)));
+  const wanted = () => (panel ? Math.min(panel.height(), rows() - 6) : 0) + liveRows() + 1;
 
   return {
     tty,
     start() {
-      if (tty) reserve(1);
+      if (tty) reserve(wanted());
     },
     draw,
     /** The panel changed (or its height did). */
@@ -101,7 +104,7 @@ export function createScreen({ out = process.stdout, bar = () => '' } = {}) {
     close() {
       panel = null;
       if (!tty) return;
-      reserve(1);
+      reserve(wanted());
       write('\x1b[?25h');
     },
     /** The window changed size: the scrolling region is measured from the bottom, so it's set again. */
