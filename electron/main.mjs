@@ -14,6 +14,7 @@ import { createGateway } from './gateway/server.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
 import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
 import { askCodex } from './runners/codex.mjs';
+import { askAntigravity } from './runners/antigravity.mjs';
 import { askGemini } from './runners/gemini.mjs';
 import { addSpend, flushSpend, onSpend, overCap, spendStatus } from './spend.mjs';
 
@@ -129,9 +130,9 @@ ipcMain.handle('engine:test', (_e, eng) => (eng.runner ? testRunner(eng) : eng.p
 ipcMain.handle('engine:presets', () => presetList());
 ipcMain.handle('engine:models', async (_e, eng, key) => {
   try {
-    // Codex and Gemini CLI list what the login (or key) can use; a key's prices are filled in too
+    // the harnesses list what the login (or key) can use; a key's prices are filled in too
     if (eng.runner) {
-      const ask = eng.runner === 'codex' ? askCodex : askGemini;
+      const ask = ASK[eng.runner];
       const { models } = await ask(eng, agents.launchOf(eng), key || keyOf(eng.id), 'models');
       return { models: eng.auth === 'key' ? await withPrices({ vendor: eng.runner === 'codex' ? 'openai' : 'google' }, models) : models };
     }
@@ -145,14 +146,17 @@ ipcMain.handle('engine:key-set', (_e, id, key) => setKey(id, key));
 ipcMain.handle('engine:key-info', (_e, ids) => Object.fromEntries(ids.map((id) => [id, keyInfo(id)])));
 ipcMain.handle('spend:get', () => spendStatus(settings().spendCap));
 
-/** Codex or Gemini CLI works if it starts, is signed in (or takes the key), and offers the models picked. */
+/** What each harness says when asked (for Settings): its models, and whether it's signed in. */
+const ASK = { codex: askCodex, antigravity: askAntigravity, gemini: askGemini };
+
+/** A harness (Codex, Antigravity, Gemini CLI) works if it starts, is signed in (or takes the key), and offers the models picked. */
 async function testRunner(eng) {
   try {
-    const ask = eng.runner === 'codex' ? askCodex : askGemini;
+    const ask = ASK[eng.runner];
     const r = await ask(eng, agents.launchOf(eng), keyOf(eng.id), 'models');
     // the same rule as starting an agent: signed out only when Codex says it needs an OpenAI login
     if (eng.runner === 'codex' && eng.auth !== 'key' && !r.account?.account && r.account?.requiresOpenaiAuth) return { ok: false, text: 'Codex isn’t signed in to ChatGPT yet: use Sign in' };
-    const who = r.account?.account?.type === 'chatgpt' ? `ChatGPT ${r.account.account.planType ?? ''} plan`.replace('  ', ' ') : eng.auth === 'key' ? 'the API key' : 'your Google account';
+    const who = r.account?.account?.type === 'chatgpt' ? `ChatGPT ${r.account.account.planType ?? ''} plan`.replace('  ', ' ') : eng.auth === 'key' ? 'the API key' : r.tier ? `your Google account (${r.tier})` : 'your Google account';
     const ids = new Set(r.models.map((m) => m.id));
     const gone = [...new Set(Object.values(eng.tiers ?? {}).filter(Boolean))].filter((m) => !ids.has(m));
     if (gone.length) return { ok: false, text: `Signed in on ${who}, but ${gone.join(', ')} isn't offered` };
@@ -162,7 +166,7 @@ async function testRunner(eng) {
   }
 }
 
-/** Sign a harness in (Codex to ChatGPT, Gemini CLI to Google) from Settings. */
+/** Sign a harness in (Codex to ChatGPT, Antigravity or Gemini CLI to Google) from Settings. */
 ipcMain.handle('engine:sign-in', (_e, eng) => agents.signIn(eng));
 
 /** A provider's engine works if its key lists models and the ones picked are among them. */

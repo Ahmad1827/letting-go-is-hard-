@@ -19,6 +19,7 @@ import { screenBrief } from './screen.mjs';
 import { catalog, forget, skillPrompt } from './skills.mjs';
 import { keyOf } from './keys.mjs';
 import { createCodexRunner } from './runners/codex.mjs';
+import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
@@ -108,6 +109,8 @@ function resolveCommand(command) {
     path.join(os.homedir(), '.local', 'bin'),
     path.join(os.homedir(), '.claude', 'local'),
     ...(win && process.env.APPDATA ? [path.join(process.env.APPDATA, 'npm')] : []),
+    // where Antigravity's installer puts agy.exe
+    ...(win && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'agy', 'bin')] : []),
   ];
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -294,7 +297,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
       message: `${eng.name} is signed out`,
       detail:
         `Its login ran out, so the agents on it can't do anything and have been put on hold.\n\n` +
-        `Click "Sign in": your browser opens ${eng.runner === 'codex' ? 'a ChatGPT' : eng.runner === 'gemini' ? 'a Google' : 'a Claude'} page, you approve it there, and everyone goes back to work by themselves.`,
+        `Click "Sign in": your browser opens ${eng.runner === 'codex' ? 'a ChatGPT' : eng.runner ? 'a Google' : 'a Claude'} page, you approve it there, and everyone goes back to work by themselves.`,
       buttons: ['Sign in', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -307,8 +310,8 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     if (signingIn) return;
     signingIn = true;
     const launch = launchOf(eng);
-    // Gemini CLI signs in through its own protocol; Codex with `codex login`, Claude Code with `claude auth login`
-    const { ok, error } = eng.runner === 'gemini' ? await signInGemini(launch) : await new Promise((done) => {
+    // Antigravity and Gemini CLI sign in through their own protocol; Codex with `codex login`, Claude Code with `claude auth login`
+    const { ok, error } = eng.runner === 'antigravity' ? await signInAntigravity(launch) : eng.runner === 'gemini' ? await signInGemini(launch) : await new Promise((done) => {
       let out = '';
       let p;
       try {
@@ -371,7 +374,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
   }
 
   /**
-   * Codex and Gemini CLI: each agent on them runs in that harness, and the
+   * Codex, Antigravity and Gemini CLI: each agent on them runs in that harness, and the
    * office hears the same events from it as from Claude Code.
    */
   const runnerHooks = {
@@ -384,7 +387,11 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     briefOf,
     rememberBrief,
   };
-  const runners = { codex: createCodexRunner({ emit, hooks: runnerHooks }), gemini: createGeminiRunner({ emit, hooks: runnerHooks }) };
+  const runners = {
+    codex: createCodexRunner({ emit, hooks: runnerHooks }),
+    antigravity: createAntigravityRunner({ emit, hooks: runnerHooks }),
+    gemini: createGeminiRunner({ emit, hooks: runnerHooks }),
+  };
 
   /** (Re)start an agent's session, in Claude Code or the engine's own harness. */
   async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents }) {
@@ -417,7 +424,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
       queueMicrotask(() => emit(id, { kind: 'exit', code: -1, error: `The folder ${dir} doesn't exist. Pick your projects folder in Start > Settings.` }));
       return;
     }
-    // Codex or Gemini CLI: their own harness, told the same things (skills are Claude Code's, so they're left out)
+    // Codex, Antigravity or Gemini CLI: their own harness, told the same things (skills are Claude Code's, so they're left out)
     if (eng.runner) {
       const brief = lean ? system : [system, pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
       return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents }, eng, launchOf(eng, id));
