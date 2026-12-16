@@ -32,11 +32,12 @@ ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
   /hire [--engine e] [--model m]   /hold /reopen /stop /fire <agent>   /team ...   /engines   /auto on|off
+  /pitches on|off   on: what they'd start on waits for your OK; off (the default): they start straight away
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
 const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills'];
-const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
+const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
 
 export async function startConsole(office) {
   let target = null;
