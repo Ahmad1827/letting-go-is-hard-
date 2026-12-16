@@ -13,6 +13,7 @@ import { HOME, Said } from './client.mjs';
 import { pickFree, parse, run, words } from './commands.mjs';
 import { c, needsYou, who } from './render.mjs';
 import { peoplePanel, skillsPanel } from './panels.mjs';
+import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
 
@@ -66,7 +67,10 @@ export async function startConsole(office) {
     // first time
   }
 
-  const screen = createScreen({ bar: (w) => statusBar(state, w) });
+  /** This turn's tokens for each, as the office last said. */
+  const turns = new Map(first.agents.map((a) => [a.id, a.turn ?? 0]));
+  const live = createLive({ agents: () => state.agents, usage: () => turns });
+  const screen = createScreen({ bar: (w) => statusBar(state, w), live: () => live.lines() });
 
   const names = () => [...(latest?.agents() ?? []).map((a) => a.name.toLowerCase()), ...(latest?.teams() ?? []).map((t) => t.name.toLowerCase()), 'all'];
   const rl = readline.createInterface({
@@ -179,8 +183,27 @@ export async function startConsole(office) {
   };
   await watchAgain();
 
+  /** Keep the dock the size its lines need (someone started or stopped working), and the spinners turning. */
+  let shown = -1;
+  const sync = () => {
+    const n = live.busy().length;
+    if (n !== shown) {
+      shown = n;
+      screen.refresh();
+      if (!screen.panel) redraw();
+    } else screen.draw();
+  };
+  const spinner = setInterval(() => {
+    if (shown > 0 || live.busy().length) sync();
+  }, 120);
+  spinner.unref?.();
+
   // the bar's figures, as they change
   await office.listen((event, data) => {
+    if (event === 'usage') {
+      for (const u of data) turns.set(u.agent, u.turn);
+      return;
+    }
     if (event === 'agents') state.agents = data;
     else if (event === 'approvals') state.approvals = data;
     else if (event === 'pitch') state.pitch = data;
@@ -188,8 +211,7 @@ export async function startConsole(office) {
     else if (event === 'pace') state.pace = data;
     else if (event === 'autoapprove') state.autoApprove = data;
     else return;
-    if (screen.panel) screen.refresh();
-    else screen.draw();
+    sync();
   });
 
   console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
