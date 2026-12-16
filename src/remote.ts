@@ -303,10 +303,21 @@ function decideAsk(p: Params, ok: boolean) {
 
 // ---------------------------------------------------------------- what goes out
 
+/**
+ * Answers wait until the office has loaded (its settings, and its staff back at
+ * their desks): an office just started by lgih would otherwise look empty.
+ */
+let loaded: () => void;
+const ready = new Promise<void>((resolve) => (loaded = resolve));
+bus.once('office:loaded', () => window.setTimeout(() => loaded(), 300));
+// never wait for ever: an office that can't load still answers what it can
+window.setTimeout(() => loaded(), 15_000);
+
 if (remote) {
   remote.onCall(async (cid, method, params) => {
     const run = METHODS[method];
     if (!run) return remote.reply(cid, false, `Unknown request: ${method}`);
+    await ready;
     try {
       remote.reply(cid, true, await run(params ?? {}));
     } catch (e) {
