@@ -787,7 +787,7 @@ export class RealCrew implements Crew {
       this.setPhase(s, 'work');
       this.note(agentId, `Picking "${s.idea.title}" back up`);
       this.emitNow(agentId, 'thinking', `Back on "${s.idea.title}"`);
-      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !s.idea.path, !!s.idea.handoff);
+      const system = team?.job ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : s.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !s.idea.path, !!s.idea.handoff);
       this.launch(agentId, { cwd: s.workCwd, system, prompt: `${jobBrief(s.idea)}\n\n${RESUME}`, mode: this.workMode(s.workMode) });
     } else if (phase === 'research' && s.parcel) {
       // reading a package when the office closed: read it again
@@ -1166,7 +1166,7 @@ export class RealCrew implements Crew {
     s.resumeNext = !!last.session && last.session.cwd === last.cwd;
     this.reopenJob(s);
     const team = this.teamOf(s);
-    const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : WORK_PROMPT(s.name, !last.idea.path);
+    const system = team?.job && s.role === 'manager' ? MANAGER_WORK_PROMPT(s.name, team.workers.map((w) => this.nameOf(w)), team.job.branch) : last.idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !last.idea.path);
     this.emitNow(agentId, 'thinking', `About "${last.idea.title}"`);
     this.launch(agentId, { cwd: last.cwd, system, prompt: content(FOLLOW_UP(text, last.idea), pictures), mode: this.workMode(last.mode) });
     return true;
