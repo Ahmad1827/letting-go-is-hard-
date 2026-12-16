@@ -333,7 +333,7 @@ if (remote) {
   let last = '';
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
-    const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine]));
+    const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine, a.model, a.skills, a.status.ideas]));
     if (now === last) return;
     last = now;
     remote.event('agents', agents.map(summary));
