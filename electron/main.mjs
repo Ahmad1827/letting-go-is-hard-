@@ -324,6 +324,25 @@ app.whenReady().then(async () => {
     version: app.getVersion(),
     local: {
       ping: () => ({ app: 'Letting Go Is Hard', version: app.getVersion(), pid: process.pid }),
+      /**
+       * Close the office from the terminal: like the window's "Stop them and close" (their
+       * conversations are kept for next time), or with finish, like "Finish in the background".
+       */
+      quit: async ({ finish } = {}) => {
+        if (!win) return { closing: true };
+        if (finish) {
+          const n = await workingCount();
+          if (n > 0) {
+            inBackground = true;
+            win.hide();
+            win.webContents.send('app:background', true);
+            return { finishing: n };
+          }
+        }
+        // the answer goes out before the lights do
+        setTimeout(goodbye, 200);
+        return { closing: true };
+      },
       // bring the office up, as opening the app again would
       show: () => {
         if (!win) return false;
