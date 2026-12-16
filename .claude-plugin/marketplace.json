@@ -1,0 +1,12 @@
+{
+  "name": "letting-go-is-hard",
+  "owner": { "name": "Ahmad1827" },
+  "metadata": { "description": "Your Letting Go Is Hard office, from Claude Code." },
+  "plugins": [
+    {
+      "name": "letting-go",
+      "source": "./plugin/letting-go",
+      "description": "Hand jobs to your Letting Go Is Hard office's agents (Claude Code, Codex, Antigravity), wait for them and read their work, from Claude Code."
+    }
+  ]
+}
