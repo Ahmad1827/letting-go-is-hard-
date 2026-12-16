@@ -9,9 +9,14 @@ async function main() {
   const { words, flags } = parse(process.argv.slice(2));
   const [cmd = '', ...rest] = words;
   if (flags.help || flags.h || cmd === 'help') return console.log(HELP);
-  if (!cmd) return console.log(HELP);
-
+  // on its own in a terminal: the console; piped, there's nothing to type into
+  if (!cmd && !process.stdin.isTTY) return console.log(HELP);
   const office = await connect();
+  if (!cmd) {
+    const { startConsole } = await import('./lib/console.mjs');
+    office.following = true;
+    return startConsole(office);
+  }
   try {
     await run(office, cmd, rest, flags);
   } finally {

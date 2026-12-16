@@ -9,6 +9,9 @@ import { follow } from './watch.mjs';
 
 export const HELP = `${c.bold('lgih')}: your Letting Go Is Hard office, from the terminal (the app must be running).
 
+  lgih                             the office in your terminal: everyone's work streams past,
+                                   @name talks to them, /help for the rest
+
 ${c.bold('See')}
   lgih status                      who's doing what, and what's waiting for you
   lgih watch [<agent|team>...]     everyone's work as it happens (--quiet: less chatter)
