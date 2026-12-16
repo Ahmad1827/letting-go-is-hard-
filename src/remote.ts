@@ -376,8 +376,20 @@ if (remote) {
   bus.on('term:entry', ({ id, name, entry }: { id: string; name: string; entry: TermEntry }) => remote.event('line', { agent: id, name, entry }));
   // the office's state changes often (a running token count): only what a terminal shows goes out, and only when it changes
   let last = '';
+  // the running token counts, for the terminal's live lines: at most about once a second, and only when they move
+  let lastUsage = '';
+  let usageTimer = 0;
+  const sendUsage = () => {
+    usageTimer = 0;
+    const now = agents.map((a) => ({ agent: a.id, turn: a.usage?.turn ?? 0, tokens: a.usage?.tokens ?? 0 }));
+    const key = JSON.stringify(now);
+    if (key === lastUsage) return;
+    lastUsage = key;
+    remote.event('usage', now);
+  };
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
+    if (!usageTimer) usageTimer = window.setTimeout(sendUsage, 800);
     const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine, a.model, a.skills, a.status.ideas]));
     if (now === last) return;
     last = now;
