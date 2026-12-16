@@ -79,6 +79,7 @@ function summary(a: AgentView) {
     project: a.status.project,
     branch: a.status.branch,
     engine: eng?.name ?? a.status.engine,
+    engineId: a.status.engine,
     harness: eng ? harnessName(eng) : 'Claude Code',
     model: a.model,
     team: team?.name ?? null,
