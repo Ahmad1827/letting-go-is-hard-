@@ -2,8 +2,9 @@
 // terminal lines the way the app (and Claude Code) shows them, and the status as
 // a table that fits the window.
 
-const on = !process.env.NO_COLOR && (process.env.FORCE_COLOR ? process.env.FORCE_COLOR !== '0' : !!process.stdout.isTTY);
-const sgr = (code) => (s) => (on ? `\x1b[${code}m${s}\x1b[0m` : String(s));
+/** Colours only for a person at a terminal (asked each time: the MCP server turns them off once it starts). */
+const on = () => !process.env.NO_COLOR && (process.env.FORCE_COLOR ? process.env.FORCE_COLOR !== '0' : !!process.stdout.isTTY);
+const sgr = (code) => (s) => (on() ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 export const c = {
   bold: sgr('1'),
   dim: sgr('2'),
