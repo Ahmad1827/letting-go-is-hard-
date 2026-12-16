@@ -1,7 +1,7 @@
 // What lgih can do, shared by the one-off commands (lgih.mjs) and the console
 // (console.mjs): each command, given the office, its words and its --flags,
 // does its thing and prints what happened.
-import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Said } from './client.mjs';
 import { c, needsYou, pitchText, statusTable, termLine, who } from './render.mjs';
@@ -79,13 +79,22 @@ export function parse(argv) {
   return { words, flags };
 }
 
-/** The project a message is about: --project, or the folder this is run in when it looks like one. */
+/**
+ * The folder a terminal is in, as the project a message is about (and where
+ * the work happens): any folder but the home folder, the drive's root or the
+ * projects folder itself, none of which is a project.
+ */
+export function folderHere(root) {
+  const cwd = path.resolve(process.cwd());
+  const none = [os.homedir(), path.parse(cwd).root, root].filter(Boolean).map((p) => path.resolve(p));
+  return none.includes(cwd) ? undefined : cwd;
+}
+
+/** The project a message is about: --project, or the folder this is run in. */
 function projectOf(flags, root) {
   if (flags['no-project']) return undefined;
   if (flags.project) return path.resolve(String(flags.project));
-  const here = process.cwd();
-  const inRoot = root && (here === root || here.startsWith(root + path.sep)) && here !== root;
-  return inRoot || existsSync(path.join(here, '.git')) ? here : undefined;
+  return folderHere(root);
 }
 
 export const need = (v, what) => {
