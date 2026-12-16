@@ -222,9 +222,10 @@ export function skillsPanel(ui, agent) {
         at = 0;
       } else if (name === 'return') {
         const skills = [...chosen];
+        const names = skills.map((id) => all.find((s) => s.id === id)?.name ?? id);
         ui.office
           .call('skills.set', { agent: agent.id, skills })
-          .then(() => ui.print(`${c.green('✓')} ${who(agent.name)}${c.dim(skills.length ? ` uses ${skills.join(', ')}` : ' uses any skill that fits')}`))
+          .then(() => ui.print(`${c.green('✓')} ${who(agent.name)}${c.dim(names.length ? ` uses ${names.join(', ')}` : ' uses any skill that fits')}`))
           .catch((e) => ui.print(c.red(e.message)));
         return ui.close();
       } else if (str && str.length === 1 && !key.ctrl && !key.meta && str >= ' ') {
