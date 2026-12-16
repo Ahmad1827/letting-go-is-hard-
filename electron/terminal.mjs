@@ -65,20 +65,42 @@ function versionOf() {
   }
 }
 
+/**
+ * How lgih starts the office when it isn't running: this app, wherever it is now
+ * (the AppImage or the installed app; started from its folder, Electron with it).
+ */
+function appLaunch() {
+  if (app.isPackaged) return { command: appBinary(), args: [] };
+  return { command: process.execPath, args: [app.getAppPath()] };
+}
+function writeAppLaunch() {
+  const file = path.join(HOME_BIN, 'app.json');
+  const now = JSON.stringify(appLaunch(), null, 2);
+  try {
+    if (readFileSync(file, 'utf8') === now) return;
+  } catch {
+    // not written yet
+  }
+  writeFileSync(file, now);
+}
+
 /** Put lgih on the PATH (or bring it up to this app's version). */
 export function installCli() {
   copyFiles(SOURCE, HOME_BIN);
   writeFileSync(path.join(HOME_BIN, 'version.json'), JSON.stringify({ version: app.getVersion() }));
+  writeAppLaunch();
   mkdirSync(path.dirname(SHIM), { recursive: true });
   writeFileSync(SHIM, launcher());
   if (!WIN) chmodSync(SHIM, 0o755);
   return cliStatus();
 }
 
-/** Once set up, keep lgih the same version as the app (it may have been updated since). */
+/** Once set up, keep lgih the same version as the app (it may have been updated since), and knowing where the app is. */
 export function refreshCli() {
   try {
-    if (cliStatus().installed && versionOf() !== app.getVersion()) installCli();
+    if (!cliStatus().installed) return;
+    if (versionOf() !== app.getVersion()) installCli();
+    else writeAppLaunch();
   } catch {
     // the old one keeps working
   }
