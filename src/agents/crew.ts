@@ -1,4 +1,5 @@
 import { PACE_DEFAULTS } from './pace';
+import type { Pool } from './pools';
 import type { AgentEvent, AgentStatus, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Role, Settings, Team, TermLine } from './types';
 
 /** What a turn's tokens went on, for the breakdown in the usage panel. */
@@ -7,7 +8,7 @@ export type SpendKind = 'work' | 'answers' | 'ideas' | 'team' | 'handovers';
 /** One of the plan's usage windows, as Claude Code reports it. */
 export interface UsageWindow { utilization: number; resetsAt: number }
 /** The plan's usage windows (e.g. five_hour, seven_day) and when they were last reported. */
-export interface Limits { status?: string; windows: Record<string, UsageWindow>; at: number }
+export interface Limits { status?: string; windows: Record<string, UsageWindow>; at: number; /** Whose plan: Claude's unless it says (pools.ts). */ pool?: 'plan' | 'chatgpt' }
 /** What one agent has used so far: tokens, and what that would cost at API prices. */
 export interface AgentUsage {
   tokens: number;
@@ -108,8 +109,8 @@ export interface Crew {
   hold(agentId: string, why?: string): void;
   /** Hold at a clean point: someone mid-job wraps up the step they're on and writes a handover note first. */
   pause(agentId: string, why: string): void;
-  /** The pacer says slow down (true): nobody goes looking for ideas of their own until it says go again. */
-  setSlow(on: boolean): void;
+  /** The pacer says slow down for these pools (see pools.ts): nobody on them goes looking for ideas of their own until it says go again. */
+  setSlow(pools: Pool[]): void;
   /** Off hold: pick up exactly where they stopped. */
   unhold(agentId: string): void;
   /** The character reached the place for its current activity. */
@@ -187,11 +188,35 @@ export const DEFAULT_SETTINGS: Settings = {
   approvals: 'auto',
   onClose: 'ask',
   ...PACE_DEFAULTS,
+  spendCap: { day: 0, month: 0 },
 };
 
 export const engineIn = (s: Settings, id: string) => s.engines.find((e) => e.id === id) ?? s.engines[0];
 
-export const modelLabel = (s: Settings, engine: string, model: string) => engineIn(s, engine).models.find((m) => m.id === model)?.label ?? (model || 'default');
+/**
+ * The model an engine actually runs for this id. An engine on another provider
+ * runs Claude's names (the pace's Haiku for small jobs, Opus for large ones) on
+ * its light, main and large models; the gateway does the same (electron/gateway/server.mjs).
+ */
+export function modelFor(s: Settings, engine: string, model: string): string {
+  const e = engineIn(s, engine);
+  if (!(e.provider || e.runner) || !model || e.models.some((m) => m.id === model)) return model;
+  const t = e.tiers ?? { main: '' };
+  if (/haiku/i.test(model)) return t.light || t.main;
+  if (/opus|fable/i.test(model)) return t.large || t.main;
+  return /claude|sonnet/i.test(model) ? t.main : model;
+}
+
+/** Whether the engine can run this model: one of its own, or (on another provider) a Claude name it stands in for. */
+export const offers = (s: Settings, engine: string, model: string) => {
+  const e = engineIn(s, engine);
+  return e.models.some((m) => m.id === model) || (!!(e.provider || e.runner) && /^claude-/.test(model) && !!modelFor(s, engine, model));
+};
+
+export const modelLabel = (s: Settings, engine: string, model: string) => {
+  const id = modelFor(s, engine, model);
+  return engineIn(s, engine).models.find((m) => m.id === id)?.label ?? (id || 'default');
+};
 
 /** One-off id for a new team. */
 export const teamId = () => `team-${Date.now().toString(36)}`;

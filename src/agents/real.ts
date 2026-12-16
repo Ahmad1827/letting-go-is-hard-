@@ -1,6 +1,7 @@
 import { OWNER } from '../owner';
-import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
+import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, offers, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
+import { poolOfEngine, type Pool } from './pools';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
 /**
@@ -18,8 +19,8 @@ type Msg =
   | { kind: 'assistant'; model: string; parts: ({ type: 'text'; text: string } | { type: 'tool'; id: string; name: string; input: Record<string, unknown> })[] }
   | { kind: 'results'; results: { id: string; error: boolean; text: string }[] }
   | { kind: 'permission'; requestId: string; tool: string; input: Record<string, unknown>; description: string }
-  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; resetsAt?: number }
-  | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow> }
+  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
+  | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow>; /** whose plan: Claude's unless it says */ pool?: 'chatgpt' }
   | { kind: 'note'; text: string }
   /** Text as it's being written, a few pieces at a time; the whole message follows as 'assistant'. */
   | { kind: 'delta'; text: string }
@@ -27,7 +28,7 @@ type Msg =
   | { kind: 'usage'; tokens: number }
   | { kind: 'exit'; code: number; error?: string; /** Claude Code's login ran out */ signedOut?: boolean }
   /** the owner signed Claude Code in again from the app (sent to everyone, as agent '*') */
-  | { kind: 'signedIn' };
+  | { kind: 'signedIn'; /** the engine signed in again (all of them if not said) */ engine?: string };
 
 /** A user message: plain text, or text with pictures. */
 type Content = string | ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } })[];
@@ -179,6 +180,8 @@ interface TeamState extends Team {
 
 /** Who is on hold for the plan's limit, and when it resets: { ids, reset (ms) }. */
 const LIMIT_KEY = 'lgih.limitHold';
+/** Who's on hold for a limit, by whose limit it was, and when it lifts. */
+type LimitHolds = Partial<Record<Pool, { ids: string[]; reset: number }>>;
 
 /** How long a worker's report waits for others that are about to come in, so the manager reads them in one go. */
 const REPORT_BATCH_MS = 60_000;
@@ -300,7 +303,7 @@ const SECRET = /[\\/](\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker)([\\/]|$)|\.cr
 const lookingAnywhere = (tool: string, input: Record<string, unknown>) =>
   LOOK_TOOLS.has(tool) && !SECRET.test(String(input.file_path ?? input.path ?? input.notebook_path ?? ''));
 
-/** What every agent can do on this PC, told to all of them. */
+/** What every agent can do on this PC, told to all of them (POWERS_FOR words it for their harness). */
 const POWERS = `You have the same tools Claude Code has in a terminal on this PC. Once your work is approved you can run any program, and start apps to test your work (the app you're building, Blender, a browser...): start long-running ones in the background so you aren't stuck waiting, and close what you opened when you're done. Use the MCP tools you have (Blender's, for example, when Blender is open). If an app's MCP tools can't connect, the app isn't open: start it yourself (where it's installed is listed below), wait for it, and try again a few times, a few seconds apart. Never ask ${OWNER} to open an app you can start yourself; only ask if it really isn't installed or won't start.
 When something is ${OWNER}'s call, ask with the AskUserQuestion tool rather than guessing.
 Skills: every installed skill is yours to use; when one fits, load it with the Skill tool. If the task needs a skill that isn't installed, look for a plugin that has it with \`claude plugin list --available --json\` (the list is long: filter it, e.g. with grep), then end your message with a block like this and stop there:
@@ -308,6 +311,13 @@ Skills: every installed skill is yours to use; when one fits, load it with the S
 {"plugin": "<name>@<marketplace>", "why": "<what it's for, in one line>"}
 \`\`\`
 Only ask for one this task needs, and never for one that's already installed. If ${OWNER} says yes it gets installed and you're restarted with it loaded; if not, carry on without it.`;
+
+/**
+ * The same, for an agent in Codex or Gemini CLI: their own tools, no Claude
+ * Code skills or plugins, and questions for the owner asked in plain words.
+ */
+const POWERS_FOR = (harness: 'codex' | 'gemini') => `You work in ${harness === 'codex' ? 'Codex' : 'Gemini CLI'} on this PC, with its own tools; your colleagues may work in other tools (Claude Code, Codex, Gemini CLI) and on other models, and you all share the same projects, branches and messages. Once your work is approved you can run any program, and start apps to test your work (the app you're building, Blender, a browser...): start long-running ones in the background so you aren't stuck waiting, and close what you opened when you're done. Use the MCP tools you have (Blender's, for example, when Blender is open). If an app's MCP tools can't connect, the app isn't open: start it yourself (where it's installed is listed below), wait for it, and try again a few times, a few seconds apart. Never ask ${OWNER} to open an app you can start yourself; only ask if it really isn't installed or won't start.
+When something is ${OWNER}'s call, ask in plain words at the end of your message and stop there, rather than guessing; ${OWNER}'s answer comes as your next message.`;
 
 const MANAGER_RESEARCH_PROMPT = (name: string, workers: string[]) => `You are ${name}, a manager in ${OWNER}'s office leading a team: ${workers.join(', ')}. The current folder holds ${OWNER}'s projects, one per sub-folder (ignore hidden folders).
 Right now you are researching, not building: do not create, edit, move or delete anything, and only run read-only commands. Look around by reading files and with read-only commands (ls, grep, git log...).
@@ -422,22 +432,27 @@ export class RealCrew implements Crew {
     this.current = next;
     if (next.pitchAfterMin !== was) for (const [id, s] of this.staff) if (s.phase === 'idle' && s.resting && !s.held) this.rest(id, s.resting === 'always');
   }
-  /** The pacer says slow down: nobody goes looking for ideas of their own (see pacer.ts). */
-  private slow = false;
-  setSlow(on: boolean) {
-    this.slow = on;
+  /** Whose work the pacer says to slow down (see pacer.ts): nobody there goes looking for ideas of their own. */
+  private slow = new Set<Pool>();
+  setSlow(pools: Pool[]) {
+    this.slow = new Set(pools);
+  }
+  private poolOf(s: Staff): Pool {
+    return poolOfEngine(this.settings, s.engine);
   }
   /** The window is hidden: finish approved jobs, start nothing new. */
   private background = false;
   projects: ProjectInfo[] = [];
   private staff = new Map<string, Staff>();
   /** Put on hold because Claude Code was signed out: back to work once it's signed in again. */
-  private heldForLogin = new Set<string>();
+  private heldForLogin = new Map<string, string>();
   /** Put on hold because the plan's limit was reached: back to work when it resets. */
-  private heldForLimit = new Set<string>();
-  private limitTimer?: number;
+  /** Put on hold because a limit was reached (the plan's, or the spending cap), by whose limit it was. */
+  private heldForLimit = new Map<Pool, Set<string>>();
+  private limitTimer = new Map<Pool, number>();
   /** The plan's usage windows as last reported. */
-  private windows: Record<string, UsageWindow> = {};
+  /** The plans' usage windows: Claude's, and a ChatGPT plan's. */
+  private windows: Record<'plan' | 'chatgpt', Record<string, UsageWindow>> = { plan: {}, chatgpt: {} };
   private teams = new Map<string, TeamState>();
   private line: string[] = [];
 
@@ -499,10 +514,13 @@ export class RealCrew implements Crew {
     // back to work once settings and projects are in; everyone at once would be a stampede of Claude Code start-ups
     // held for the plan's limit when the app closed: still back to work when it resets
     try {
-      const held = JSON.parse(localStorage.getItem(LIMIT_KEY) ?? 'null') as { ids: string[]; reset: number } | null;
-      if (held?.ids.length) {
-        held.ids.forEach((id) => this.staff.has(id) && this.heldForLimit.add(id));
-        this.waitForReset(held.reset);
+      const saved = JSON.parse(localStorage.getItem(LIMIT_KEY) ?? 'null') as LimitHolds | { ids: string[]; reset: number } | null;
+      // saved before there was more than one kind of limit: it was the plan's
+      const holds: LimitHolds = saved && 'ids' in saved ? { plan: saved } : saved ?? {};
+      for (const [pool, held] of Object.entries(holds) as [Pool, { ids: string[]; reset: number }][]) {
+        if (!held?.ids.length) continue;
+        this.heldForLimit.set(pool, new Set(held.ids.filter((id) => this.staff.has(id))));
+        this.waitForReset(pool, held.reset);
       }
     } catch {
       // nothing remembered
@@ -571,75 +589,97 @@ export class RealCrew implements Crew {
   }
 
   /**
-   * Claude Code is signed out, so every call anyone makes fails the same way.
-   * Rather than each of them getting the error, taking a break and trying again
-   * forever, the whole office goes on hold until the owner signs in and reopens them.
+   * Claude Code is signed out (or a provider turned down its key), so every call
+   * anyone on that engine makes fails the same way. Rather than each of them
+   * getting the error, taking a break and trying again forever, they all go on
+   * hold until the owner signs in (or fixes the key) and reopens them.
    */
   private signedOut(agentId: string) {
-    this.note(agentId, 'Claude Code is signed out');
+    const who = this.staff.get(agentId);
+    const eng = engineIn(this.settings, who?.engine ?? this.settings.defaultEngine);
+    const keyed = !!eng.provider || eng.auth === 'key';
+    const harness = eng.runner === 'codex' ? 'Codex' : eng.runner === 'gemini' ? 'Gemini CLI' : 'Claude Code';
+    const why = keyed ? `${eng.name} turned down its API key: {name} is on hold until it's fixed in Settings` : `${harness} is signed out: {name} is on hold until you sign in again`;
+    this.note(agentId, keyed ? `${eng.name} turned down its API key` : `${harness} is signed out`);
     for (const [id, s] of this.staff)
-      if (s.phase !== 'home' && !s.held) {
-        this.hold(id, 'Claude Code is signed out: {name} is on hold until you sign in again');
-        this.heldForLogin.add(id);
+      if (s.phase !== 'home' && !s.held && engineIn(this.settings, s.engine).id === eng.id) {
+        this.hold(id, why);
+        this.heldForLogin.set(id, eng.id);
       }
   }
 
   /**
-   * The plan's limit is reached: every call fails until it resets. Rather than
-   * each agent getting the error and stopping for good, the office goes on hold
-   * (keeping every job and conversation) and gets back to work by itself when the
-   * limit resets: when Claude Code said, or the full window's reset, or else in half an hour.
+   * A limit is reached: the plan's (every call on the Claude plan fails until it
+   * resets) or the spending cap (nothing more on engines paid by the token until
+   * the day or month is over). Rather than each agent getting the error and
+   * stopping for good, everyone it applies to goes on hold (keeping every job and
+   * conversation) and gets back to work by themselves when it resets: when it
+   * was said, or the full window's reset, or else in half an hour.
    */
-  private limitHit(agentId: string, resetsAt?: number) {
-    const full = Object.values(this.windows).filter((w) => w.utilization >= 0.98 && w.resetsAt * 1000 > Date.now());
+  private limitHit(agentId: string, resetsAt?: number, spend = false) {
+    const who = this.staff.get(agentId);
+    const pool: Pool = spend ? 'metered' : who ? this.poolOf(who) : 'plan';
+    const windows = pool === 'plan' || pool === 'chatgpt' ? this.windows[pool] : {};
+    const full = Object.values(windows).filter((w) => w.utilization >= 0.98 && w.resetsAt * 1000 > Date.now());
     const reset = resetsAt ? resetsAt * 1000 : full.length ? Math.max(...full.map((w) => w.resetsAt * 1000)) : Date.now() + 30 * 60_000;
     const d = new Date(reset);
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const at = d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-    this.note(agentId, `Hit the plan's usage limit (resets about ${at})`);
+    const what = spend ? 'spending cap' : pool === 'metered' ? 'API usage limit' : pool === 'chatgpt' ? "ChatGPT plan's usage limit" : pool === 'google' ? "Google account's daily quota" : "plan's usage limit";
+    this.note(agentId, `Hit the ${what} (lifts about ${at})`);
+    const held = this.heldForLimit.get(pool) ?? new Set<string>();
     for (const [id, s] of this.staff)
-      if (s.phase !== 'home' && !s.held) {
-        this.hold(id, `The plan's usage limit is reached: {name} is on hold until it resets (about ${at})`);
-        this.heldForLimit.add(id);
+      if (s.phase !== 'home' && !s.held && this.poolOf(s) === pool) {
+        this.hold(id, `The ${what} is reached: {name} is on hold until it lifts (about ${at})`);
+        held.add(id);
       }
-    this.waitForReset(reset);
+    this.heldForLimit.set(pool, held);
+    this.waitForReset(pool, reset);
   }
 
   /** Bring them back once the limit resets (remembered, so closing the app in the meantime doesn't strand them). */
-  private waitForReset(reset: number) {
+  private waitForReset(pool: Pool, reset: number) {
+    this.resets.set(pool, reset);
+    this.saveLimitHolds();
+    window.clearTimeout(this.limitTimer.get(pool));
+    // a minute's slack, so the window has really reset
+    this.limitTimer.set(pool, window.setTimeout(() => this.limitReset(pool), Math.max(60_000, reset - Date.now() + 60_000)));
+  }
+
+  /** When each pool's limit lifts. */
+  private resets = new Map<Pool, number>();
+
+  private saveLimitHolds() {
+    const holds: LimitHolds = {};
+    for (const [pool, ids] of this.heldForLimit) if (ids.size) holds[pool] = { ids: [...ids], reset: this.resets.get(pool) ?? Date.now() };
     try {
-      localStorage.setItem(LIMIT_KEY, JSON.stringify({ ids: [...this.heldForLimit], reset }));
+      if (Object.keys(holds).length) localStorage.setItem(LIMIT_KEY, JSON.stringify(holds));
+      else localStorage.removeItem(LIMIT_KEY);
     } catch {
       // not remembered: they stay on hold after a restart until reopened
     }
-    window.clearTimeout(this.limitTimer);
-    // a minute's slack, so the window has really reset
-    this.limitTimer = window.setTimeout(() => this.limitReset(), Math.max(60_000, reset - Date.now() + 60_000));
   }
 
   /** The limit has reset: whoever was held for it goes back to work, a little apart (anyone the owner held stays held). */
-  private limitReset() {
-    const ids = [...this.heldForLimit];
-    this.heldForLimit.clear();
-    try {
-      localStorage.removeItem(LIMIT_KEY);
-    } catch {
-      // nothing to forget
-    }
+  private limitReset(pool: Pool) {
+    const ids = [...(this.heldForLimit.get(pool) ?? [])];
+    this.heldForLimit.delete(pool);
+    this.resets.delete(pool);
+    this.saveLimitHolds();
     ids.forEach((id, i) =>
       window.setTimeout(() => {
         const s = this.staff.get(id);
         if (!s?.held) return;
-        this.note(id, `The usage limit has reset: ${s.name} is back to work`);
+        this.note(id, `The ${pool === 'metered' ? 'spending' : 'usage'} limit has lifted: ${s.name} is back to work`);
         this.unhold(id);
       }, i * 1500),
     );
   }
 
   /** Signed in again: whoever was put on hold for it goes back to what they were doing (anyone the owner held stays held). */
-  private signedIn() {
-    const ids = [...this.heldForLogin];
-    this.heldForLogin.clear();
+  private signedIn(engine?: string) {
+    const ids = [...this.heldForLogin].filter(([, e]) => !engine || e === engine).map(([id]) => id);
+    for (const id of ids) this.heldForLogin.delete(id);
     ids.forEach((id, i) =>
       window.setTimeout(() => {
         const s = this.staff.get(id);
@@ -661,7 +701,7 @@ export class RealCrew implements Crew {
     }
     if (!s?.held) return;
     this.heldForLogin.delete(agentId);
-    this.heldForLimit.delete(agentId);
+    for (const held of this.heldForLimit.values()) held.delete(agentId);
     const phase = s.held;
     s.held = null;
     s.resumeNext = !!s.session;
@@ -1583,12 +1623,12 @@ export class RealCrew implements Crew {
       if (s.frugal) return { lighter: false };
       // the strongest model the pace allows for it, unless they have one picked
       const big = this.settings.largeModel;
-      const model = !s.model && big && engineIn(this.settings, s.engine).models.some((x) => x.id === big) ? big : undefined;
+      const model = !s.model && big && offers(this.settings, s.engine, big) ? big : undefined;
       return { model, effort: '', full: true, lighter: false, note: `A large job: full effort${model ? ` on ${modelName(this.settings, s.engine, model)}` : ''}` };
     }
     if (idea.size === 'small' && !s.model) {
       const light = this.settings.pitchModel || 'claude-haiku-5-5';
-      if (engineIn(this.settings, s.engine).models.some((x) => x.id === light)) return { model: light, effort: 'medium', lighter: true, note: 'A small job: on the lighter model' };
+      if (offers(this.settings, s.engine, light)) return { model: light, effort: 'medium', lighter: true, note: 'A small job: on the lighter model' };
     }
     return { lighter: false };
   }
@@ -1596,7 +1636,7 @@ export class RealCrew implements Crew {
   /** No model picked: workers get the lighter one from Settings (building a planned piece doesn't need the biggest model) when their engine has it, everyone else Claude Code's own. */
   private defaultModel(s: Staff) {
     const m = this.settings.workerModel;
-    return s.role === 'worker' && m && engineIn(this.settings, s.engine).models.some((x) => x.id === m) ? m : undefined;
+    return s.role === 'worker' && m && offers(this.settings, s.engine, m) ? m : undefined;
   }
 
   /**
@@ -1617,7 +1657,7 @@ export class RealCrew implements Crew {
   /** The model for looking around for ideas: the cheap one from Settings when their engine has it. */
   private pitchModel(s: Staff) {
     const m = this.settings.pitchModel;
-    return m && engineIn(this.settings, s.engine).models.some((x) => x.id === m) ? m : s.model || undefined;
+    return m && offers(this.settings, s.engine, m) ? m : s.model || undefined;
   }
 
   /** Their team, when they manage one that has workers; a manager on their own works like anyone solo. */
@@ -1663,7 +1703,7 @@ export class RealCrew implements Crew {
     const look = () => {
       if (this.staff.get(agentId) !== s || s.phase !== 'idle' || s.held || !(s.ideas || always)) return;
       // the pacer says slow down: ask again in a minute
-      if (this.slow) {
+      if (this.slow.has(this.poolOf(s))) {
         s.restTimer = window.setTimeout(look, 60_000);
         return;
       }
@@ -1848,7 +1888,9 @@ export class RealCrew implements Crew {
     // who's around goes with the prompt, not the system prompt, so a changing office doesn't spoil the prompt cache
     const roster = this.roster(agentId);
     const prompt = roster ? withText(withMail, roster) : withMail;
-    const base = cfg.lean ? `${cfg.system}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}` : `${cfg.system}\n\n${POWERS}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}`;
+    const harness = engineIn(this.settings, s.engine).runner;
+    const powers = harness ? POWERS_FOR(harness) : POWERS;
+    const base = cfg.lean ? `${cfg.system}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}` : `${cfg.system}\n\n${powers}\n\n${OFFICE_TALK}\n\n${TERSE}\n\n${KEEP_IT_SHORT}`;
     // lean: asked to keep usage low, or everyone is (Settings → Pace)
     const lean = s.frugal || !!this.settings.leanAll;
     const system = lean ? `${base}\n\n${FRUGAL}` : base;
@@ -1864,7 +1906,7 @@ export class RealCrew implements Crew {
     s.lastModel = model ?? '';
     this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
-      this.note(agentId, `Couldn't start Claude Code: ${e.message}`);
+      this.note(agentId, `Couldn't start ${engineIn(this.settings, s.engine).runner === 'codex' ? 'Codex' : engineIn(this.settings, s.engine).runner === 'gemini' ? 'Gemini CLI' : 'Claude Code'}: ${e.message}`);
     });
   }
 
@@ -1890,7 +1932,7 @@ export class RealCrew implements Crew {
   // ---------------------------------------------------------------- events from Claude Code
 
   private onMessage(agentId: string, msg: Msg) {
-    if (msg.kind === 'signedIn') return this.signedIn();
+    if (msg.kind === 'signedIn') return this.signedIn(msg.engine);
     const s = this.staff.get(agentId);
     if (!s || s.held) return; // on hold: whatever was still on its way is dropped
     if (msg.kind === 'usage') {
@@ -1980,13 +2022,13 @@ export class RealCrew implements Crew {
         this.note(agentId, msg.text);
         break;
       case 'limits':
-        this.windows = msg.windows;
-        this.hooks.limits({ status: msg.status, windows: msg.windows, at: Date.now() });
+        this.windows[msg.pool ?? 'plan'] = msg.windows;
+        this.hooks.limits({ status: msg.status, windows: msg.windows, at: Date.now(), ...(msg.pool ? { pool: msg.pool } : {}) });
         break;
       case 'result':
         s.turnTokens = 0;
         if (msg.signedOut) return this.signedOut(agentId);
-        if (msg.limited) return this.limitHit(agentId, msg.resetsAt);
+        if (msg.limited) return this.limitHit(agentId, msg.resetsAt, msg.spend);
         if (s.retry) break; // a resume that never got going; its exit starts a fresh one
         s.usage.tokens += msg.tokens;
         this.hooks.spent(this.spendKind(s, msg.text), s.lastModel || s.model || '', msg.tokens);

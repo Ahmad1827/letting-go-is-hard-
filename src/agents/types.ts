@@ -141,15 +141,52 @@ export interface Team {
   task?: string;
 }
 
+/** A model's price in USD per million tokens: input, cached input, output. */
+export interface ModelPrice { in: number; out: number; cached?: number }
+
+export interface EngineModel {
+  id: string;
+  label: string;
+  /** Engines on another provider: what it costs, for the spending count. */
+  price?: ModelPrice;
+  /** The most it can write in one reply, when the provider says. */
+  maxOut?: number;
+}
+
+/** Another provider's API, reached through the gateway (electron/gateway). */
+export interface ProviderConfig {
+  /** Which preset it was made from (openai, gemini, openrouter, deepseek, ollama, custom). */
+  preset: string;
+  /** The provider's name, for messages. */
+  name: string;
+  /** How to talk to it: OpenAI's Responses API, Gemini's own API, or Chat Completions. */
+  kind: 'responses' | 'gemini' | 'chat';
+  baseUrl: string;
+  /** Runs on this computer: costs nothing, needs no key. */
+  local?: boolean;
+  /** How it's told to think harder (Chat Completions only). */
+  reasoning?: 'openai' | 'openrouter';
+}
+
 /** A Claude Code-compatible command line the agents can run on. */
 export interface EngineConfig {
   id: string;
   name: string;
   command: string;
-  /** Extra environment, e.g. ANTHROPIC_BASE_URL for another LLM or CLAUDE_CONFIG_DIR for another account. */
+  /** Extra environment, e.g. CLAUDE_CONFIG_DIR for another account. */
   env: Record<string, string>;
   /** Models offered for this engine; id '' means the engine's own default. */
-  models: { id: string; label: string }[];
+  models: EngineModel[];
+  /** Set: Claude Code runs on this provider's models instead of Claude's. */
+  provider?: ProviderConfig;
+  /** Set: agents run in this harness instead of Claude Code (OpenAI's Codex, Google's Gemini CLI). */
+  runner?: 'codex' | 'gemini';
+  /** A harness's login: its plan (a ChatGPT plan, a Google account), or an API key paid by the token. */
+  auth?: 'plan' | 'key';
+  /** Prices of every model the provider listed, for one it picks by itself (Gemini's "auto"); USD per million tokens. */
+  prices?: Record<string, ModelPrice>;
+  /** The provider's models standing in for Claude's Haiku (light), Sonnet (main) and Opus (large). */
+  tiers?: { light?: string; main: string; large?: string };
 }
 
 export interface Settings {
@@ -199,6 +236,8 @@ export interface Settings {
   routing: boolean;
   /** Watching the plan's usage windows: off, pause just before a limit, or spread usage evenly (see pacer.ts). */
   pacer: 'off' | 'guard' | 'steady';
+  /** Most to spend on engines paid by the token, in USD a day and a month (0 = no limit). */
+  spendCap: { day: number; month: number };
 }
 
 /** A skill installed in an engine, on offer to the staff. */

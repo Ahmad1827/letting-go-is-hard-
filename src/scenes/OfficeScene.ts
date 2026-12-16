@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import type { Pool } from '../agents/pools';
 import { bus } from '../bus';
 import { buildPeople, CAST } from '../art/people';
 import { buildProps } from '../art/props';
@@ -242,7 +243,7 @@ export class OfficeScene extends Phaser.Scene {
     bus.on('agent:fire', (id: string) => this.fire(id));
     bus.on('agent:hold', ({ id, on, why, soft }: { id: string; on: boolean; why?: string; soft?: boolean }) => this.hold([id], on, why, soft));
     // the pacer says slow down: nobody starts anything of their own
-    bus.on('pacer:slow', (on: boolean) => this.crew.setSlow(on));
+    bus.on('pacer:slow', (pools: Pool[]) => this.crew.setSlow(pools));
     bus.on('team:hold', ({ id, on }: { id: string; on: boolean }) => {
       const t = this.teamList.find((x) => x.id === id);
       if (t) this.hold([t.manager, ...t.workers], on);
