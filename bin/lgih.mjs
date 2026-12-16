@@ -3,12 +3,30 @@
 // running; this talks to it (see lib/client.mjs). `lgih help` says what it does.
 import { connect, Said } from './lib/client.mjs';
 import { HELP, parse, run } from './lib/commands.mjs';
+import { readFileSync } from 'node:fs';
 import { c } from './lib/render.mjs';
+
+/** This lgih's version: the app's it came with. */
+function version() {
+  for (const p of ['../package.json', './version.json']) {
+    try {
+      return JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')).version;
+    } catch {
+      // try the next
+    }
+  }
+  return 'dev';
+}
 
 async function main() {
   const { words, flags } = parse(process.argv.slice(2));
   const [cmd = '', ...rest] = words;
   if (flags.help || flags.h || cmd === 'help') return console.log(HELP);
+  // an MCP server for another agent: it connects to the office for each request, so the app can come and go
+  if (cmd === 'mcp') {
+    const { serveMcp } = await import('./lib/mcp.mjs');
+    return serveMcp(version());
+  }
   // on its own in a terminal: the console; piped, there's nothing to type into
   if (!cmd && !process.stdin.isTTY) return console.log(HELP);
   const office = await connect();

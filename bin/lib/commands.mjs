@@ -40,6 +40,10 @@ ${c.bold('People')}
   lgih auto on|off                 approve pitches by themselves (let go)
   lgih show                        bring the office window up
 
+${c.bold('For other agents')}
+  lgih mcp                         an MCP server: Claude Code, Codex or Antigravity can hand work to the office
+                                   (tools: office_status, office_delegate, office_log, office_wait)
+
 ${c.bold('Options')}
   --project <dir>   what a message is about (default: this folder, if it's a project)
   --no-project      don't say which project
