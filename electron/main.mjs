@@ -10,6 +10,7 @@ import { setupShell } from './shell.mjs';
 import { setupHandoff } from './handoff.mjs';
 import { engine, loadSettings, poolOf, saveSettings, settings, testEngine } from './settings.mjs';
 import { planType, planUsage } from './usage.mjs';
+import { startRemote } from './remote.mjs';
 import { createGateway } from './gateway/server.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
 import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
@@ -273,7 +274,10 @@ onSpend(sendSpend);
 setInterval(sendSpend, 5 * 60_000);
 const shells = setupShell(ipcMain, () => win);
 setupHandoff(ipcMain, () => win);
+/** The terminal's way in (lgih, and the MCP server built on it): see remote.mjs. */
+let remote = null;
 app.on('before-quit', () => {
+  remote?.stop();
   agents.stopAll();
   shells.stopAll();
   gateway.stop();
@@ -298,6 +302,25 @@ app.whenReady().then(async () => {
   // where Blender and co. are, so agents can open them themselves
   void findApps();
   createWindow();
+  remote = startRemote({
+    ipcMain,
+    getWindow: () => win,
+    version: app.getVersion(),
+    local: {
+      ping: () => ({ app: 'Letting Go Is Hard', version: app.getVersion(), pid: process.pid }),
+      // bring the office up, as opening the app again would
+      show: () => {
+        if (!win) return false;
+        if (inBackground) {
+          inBackground = false;
+          win.webContents.send('app:background', false);
+        }
+        win.show();
+        win.focus();
+        return true;
+      },
+    },
+  });
   app.on('activate', () => {
     if (!BrowserWindow.getAllWindows().length) createWindow();
   });
