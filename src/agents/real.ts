@@ -302,6 +302,20 @@ const RELAY_MS = 10 * 60_000;
 /** A manager ended a turn, the job isn't done, and no worker has a task: nothing would ever happen next. */
 const STALLED = (workers: string) => `(Office note: your turn ended, but nobody on your team has a task, so ${workers} are all waiting for you and nothing is happening. If you meant someone to do something, you haven't asked them yet: hand it out now with an assign block. If what's left is yours, carry on with it. If everything is merged and working, finish with your summary and TEAM DONE. Only if you need ${OWNER} to answer something first, say what in one line and stop.)`;
 
+/**
+ * A manager's words that count on a worker doing something: "waiting on Rick's crowd",
+ * "once Sam is done", "Rick is drawing the characters", "Rick's on the page".
+ */
+function waitsOn(text: string, workers: string[]) {
+  const shown = stripBlocks(text);
+  return workers.filter(Boolean).some((name) => {
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const before = new RegExp(String.raw`\b(?:wait(?:s|ing)?|until|once|after|depends? on|leaving it to|left (?:it )?to|over to)\b[^.!?\n]{0,40}\b${n}\b`, 'i');
+    const after = new RegExp(String.raw`\b${n}(?:'s| is| are| will| has)\s+(?:still\s+|now\s+|busy\s+)?(?:on|doing|drawing|working|building|making|writing|handling|finishing|taking|adding|fixing|painting|coding|started|got)\b`, 'i');
+    return before.test(shown) || after.test(shown);
+  });
+}
+
 /** Claude Code's own tools that only look. They're fine anywhere on the PC, apart from where secrets are kept. */
 const LOOK_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const SECRET = /[\\/](\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker)([\\/]|$)|\.credentials|credentials\.json|id_(rsa|ed25519|ecdsa)|\.(pem|key|pfx|p12)$|[\\/]\.env(\.[\w.-]+)?$/i;
@@ -2258,6 +2272,13 @@ export class RealCrew implements Crew {
         // handed out more of it: carry on as a team job until it's merged again
         if (TEAM_DONE.test(msg.text)) return this.teamDone(team, msg.text);
         if (team.workers.some((w) => this.staff.get(w)?.assignment)) return this.show(agentId, 'standby');
+        // "waiting on Rick", "Rick is on the crowd": but nobody was handed anything, so nothing would ever come
+        if (!s.stalled && waitsOn(msg.text, team.workers.map((w) => this.nameOf(w)))) {
+          s.stalled = true;
+          this.note(agentId, 'Said they were waiting on a teammate who has no task; asked to hand it out');
+          this.send(agentId, STALLED(team.workers.map((w) => this.nameOf(w)).join(', ')));
+          return this.show(agentId, 'thinking');
+        }
       }
       return this.endFollowUp(agentId, s, msg.text);
     }
