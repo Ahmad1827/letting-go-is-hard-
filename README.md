@@ -456,6 +456,9 @@ and add a test for it            plain text goes on to whoever you last talked t
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
 
+A line that starts with `lgih` runs as that command (`lgih team new alpha --manager Dana --workers Rick`),
+the same as with a slash, and `/teams` is `/team`.
+
 Tab completes names and commands, and the history is kept.
 
 **Work happens in the folder you're in.** Messages are about the folder `lgih` runs in (any
