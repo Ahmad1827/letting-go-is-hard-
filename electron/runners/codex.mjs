@@ -270,7 +270,7 @@ export function createCodexRunner({ emit, hooks }) {
     if (!snapshot || !e.plan) return;
     e.limits = snapshot;
     const windows = windowsOf(snapshot);
-    if (Object.keys(windows).length) emit(id, { kind: 'limits', pool: 'chatgpt', status: snapshot.rateLimitReachedType ? 'limited' : 'allowed', windows });
+    if (Object.keys(windows).length) emit(id, { kind: 'limits', pool: hooks.poolOf?.(e.eng) ?? 'chatgpt', status: snapshot.rateLimitReachedType ? 'limited' : 'allowed', windows });
   }
 
   function notify(id, e, method, params, flush) {

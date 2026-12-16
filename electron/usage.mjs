@@ -10,9 +10,11 @@ const URL = 'https://api.anthropic.com/api/oauth/usage';
 /**
  * Where Claude Code keeps its login: the default engine's CLAUDE_CONFIG_DIR, the
  * usual ~/.claude, and the home next to the projects folder (the WSL home, when
- * the app runs on Windows and the projects live in WSL).
+ * the app runs on Windows and the projects live in WSL). Another account's is
+ * only its own folder ('~' being the usual one).
  */
-function loginFiles() {
+function loginFiles(account) {
+  if (account) return [path.join(account === '~' ? path.join(os.homedir(), '.claude') : account, '.credentials.json')];
   const dirs = [
     engine(settings().defaultEngine).env?.CLAUDE_CONFIG_DIR,
     path.join(os.homedir(), '.claude'),
@@ -74,13 +76,13 @@ async function renew(file) {
   return t.access_token;
 }
 
-/** One renewal at a time, however many times the usage is asked for meanwhile. */
-let renewing = null;
+/** One renewal at a time per account, however many times the usage is asked for meanwhile. */
+const renewing = new Map();
 
 /** The first login that hasn't expired; if they all have, the first one renewed. */
-async function token() {
+async function token(account = '') {
   const expired = [];
-  for (const file of loginFiles()) {
+  for (const file of loginFiles(account)) {
     try {
       const auth = (await readLogin(file)).claudeAiOauth;
       if (!auth?.accessToken) continue;
@@ -91,26 +93,31 @@ async function token() {
     }
   }
   if (!expired.length) throw new Error('No Claude Code login found on this machine.');
-  renewing ??= (async () => {
-    for (const file of expired) {
-      try {
-        return await renew(file);
-      } catch {
-        // try the next one
+  if (!renewing.has(account)) {
+    const renewal = (async () => {
+      for (const file of expired) {
+        try {
+          return await renew(file);
+        } catch {
+          // try the next one
+        }
       }
-    }
-    throw new Error('Claude Code’s login has expired and couldn’t be renewed; it renews the next time an agent works, or log in again with claude.');
-  })().finally(() => {
-    renewing = null;
-  });
-  return renewing;
+      throw new Error('Claude Code’s login has expired and couldn’t be renewed; it renews the next time an agent works, or log in again with claude.');
+    })().finally(() => renewing.delete(account));
+    renewing.set(account, renewal);
+  }
+  return renewing.get(account);
 }
 
-/** The plan's windows (five_hour, seven_day, ...) as fractions of the limit, with resets in unix seconds. */
-export async function planUsage() {
+/**
+ * The plan's windows (five_hour, seven_day, ...) as fractions of the limit, with
+ * resets in unix seconds: the plan's on this computer, or with `account` (a
+ * Claude Code folder) another account's.
+ */
+export async function planUsage(account = '') {
   try {
     const res = await fetch(URL, {
-      headers: { Authorization: `Bearer ${await token()}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${await token(account)}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new Error(`Claude answered ${res.status}`);

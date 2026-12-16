@@ -207,7 +207,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     asked.set(e.eng.id, Date.now());
     flavor
       .quota(e.eng, e.launch)
-      .then((l) => l && emit(id, { kind: 'limits', pool: 'google', ...l }))
+      .then((l) => l && emit(id, { kind: 'limits', pool: hooks.poolOf?.(e.eng) ?? 'google', ...l }))
       .catch(() => {});
   }
 
@@ -277,7 +277,7 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         .quota(e.eng, e.launch)
         .catch(() => null)
         .then((l) => {
-          if (l) emit(id, { kind: 'limits', pool: 'google', ...l });
+          if (l) emit(id, { kind: 'limits', pool: hooks.poolOf?.(e.eng) ?? 'google', ...l });
           const full = Object.values(l?.windows ?? {}).filter((w) => w.utilization >= 0.98);
           tell(full.length ? Math.max(...full.map((w) => w.resetsAt)) : undefined);
         });

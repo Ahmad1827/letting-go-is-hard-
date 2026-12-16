@@ -8,7 +8,7 @@ import { startScreen } from './screen.mjs';
 import { listProjects } from './projects.mjs';
 import { setupShell } from './shell.mjs';
 import { setupHandoff } from './handoff.mjs';
-import { engine, loadSettings, saveSettings, settings, testEngine } from './settings.mjs';
+import { engine, loadSettings, poolOf, saveSettings, settings, testEngine } from './settings.mjs';
 import { planType, planUsage } from './usage.mjs';
 import { createGateway } from './gateway/server.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
@@ -16,6 +16,7 @@ import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
 import { askCodex } from './runners/codex.mjs';
 import { askAntigravity } from './runners/antigravity.mjs';
 import { askGemini } from './runners/gemini.mjs';
+import { accountHome } from './runners/shared.mjs';
 import { addSpend, flushSpend, onSpend, overCap, spendStatus } from './spend.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -184,7 +185,20 @@ async function testProvider(eng) {
     return { ok: false, text: e.message };
   }
 }
-ipcMain.handle('usage:get', () => planUsage());
+/**
+ * Every Claude plan the engines are on, live: the one on this computer, and any
+ * other account (an engine with a Claude Code folder of its own), each by its pool.
+ */
+ipcMain.handle('usage:get', async () => {
+  const pools = [...new Set(settings().engines.map((e) => poolOf(e)))].filter((p) => p === 'plan' || p.startsWith('plan@'));
+  if (!pools.includes('plan')) pools.unshift('plan');
+  // another account is an engine's own login (kept by the app), or a Claude Code folder typed in
+  const folderOf = (pool) => {
+    const own = settings().engines.find((e) => e.ownLogin && `plan@${e.id}` === pool);
+    return own ? accountHome(own) : pool.slice(5);
+  };
+  return Promise.all(pools.map(async (pool) => ({ pool, ...(await planUsage(pool === 'plan' ? '' : folderOf(pool))) })));
+});
 ipcMain.handle('usage:plan', () => planType());
 // pictures for messages: a screenshot on the system clipboard (the page's paste event can miss it),
 // and an image dragged in from a web browser, which arrives as a link rather than a file

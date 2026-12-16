@@ -12,10 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
 import { askAcp, createAcpRunner } from './acp.mjs';
+import { accountHome } from './shared.mjs';
 import { rpc } from './rpc.mjs';
 
-/** Where Gemini CLI keeps its Google login. */
-const googleLogin = () => path.join(process.env.GEMINI_CLI_HOME || os.homedir(), '.gemini', 'oauth_creds.json');
+/** Where Gemini CLI keeps its Google login: the engine's own home (another account), or the one on this computer. */
+const googleLogin = (eng) => path.join(accountHome(eng) || process.env.GEMINI_CLI_HOME || os.homedir(), '.gemini', 'oauth_creds.json');
 
 /** A key's own Gemini CLI home, in the app's data. */
 function keyHome(eng) {
@@ -41,7 +42,7 @@ export const GEMINI = {
   env: (eng, base, hooks) => (eng.auth === 'key' ? { ...base, GEMINI_CLI_HOME: keyHome(eng), GEMINI_API_KEY: hooks.key(eng.id) } : base),
   signedOut(eng, hooks) {
     if (eng.auth === 'key') return hooks.key(eng.id) ? '' : `${eng.name} has no API key yet. Add it in Settings → engines.`;
-    return existsSync(googleLogin()) ? '' : 'Gemini CLI is signed out';
+    return existsSync(googleLogin(eng)) ? '' : 'Gemini CLI is signed out';
   },
   authMethod: (eng) => (eng.auth === 'key' ? 'gemini-api-key' : 'oauth-personal'),
   /** The office's permission modes as Gemini CLI's approval modes. */
@@ -60,18 +61,18 @@ export const createGeminiRunner = (opts) => createAcpRunner(GEMINI, opts);
 
 /** Talk to Gemini CLI once (for Settings): its models, and whether it's signed in. */
 export function askGemini(eng, launch, key) {
-  if (eng.auth !== 'key' && !existsSync(googleLogin())) return Promise.reject(new Error('Gemini CLI isn’t signed in to a Google account yet: use Sign in'));
+  if (eng.auth !== 'key' && !existsSync(googleLogin(eng))) return Promise.reject(new Error('Gemini CLI isn’t signed in to a Google account yet: use Sign in'));
   return askAcp(GEMINI, eng, launch, key);
 }
 
 /** Sign Gemini CLI in to a Google account: its own login opens the browser. */
-export async function signInGemini(launch) {
+export async function signInGemini(eng, launch) {
   const p = spawn(launch.file, [...launch.pre, '--acp'], { cwd: launch.cwd, env: launch.env, windowsHide: true });
   const conn = rpc(p, { jsonrpc: true, onRequest: () => ({}), onNotify: () => {} });
   try {
     await conn.call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
     await conn.call('authenticate', { methodId: 'oauth-personal' }, 10 * 60_000);
-    return { ok: existsSync(googleLogin()) };
+    return { ok: existsSync(googleLogin(eng)) };
   } catch (x) {
     return { ok: false, error: x.message };
   } finally {

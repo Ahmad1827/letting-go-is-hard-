@@ -57,3 +57,15 @@ export function pictureFiles(content) {
 
 /** The latest of the conversation's text, cut to the last few thousand characters. */
 export const tail = (text, n = 4000) => (text.length > n ? text.slice(-n) : text);
+
+/**
+ * Where an engine on its own login (another account than the one on this
+ * computer) keeps it: a folder of the app's for that engine, which the harness
+ * uses as its home. '' for the login on this computer.
+ */
+export function accountHome(eng) {
+  if (!eng.ownLogin || eng.auth === 'key' || eng.provider) return '';
+  const dir = path.join(app.getPath('userData'), 'accounts', eng.id.replace(/[^\w.-]/g, '_'));
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}

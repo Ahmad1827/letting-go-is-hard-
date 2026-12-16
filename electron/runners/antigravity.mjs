@@ -12,8 +12,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
 import { askAcp, createAcpRunner } from './acp.mjs';
+import { accountHome } from './shared.mjs';
 import { rpc } from './rpc.mjs';
 import { spawn } from 'node:child_process';
+
+/** Its .gemini folder when not the one on this computer: a key's, or another account's. */
+const geminiDir = (eng) => (eng.auth === 'key' ? keyHome(eng) : accountHome(eng) ? path.join(accountHome(eng), '.gemini') : '');
 
 /** A key's own Antigravity home (its .gemini folder), in the app's data. */
 function keyHome(eng) {
@@ -31,7 +35,7 @@ function keyHome(eng) {
  */
 function settingsFor(eng, ask) {
   const name = ask ? 'letting-go-ask' : 'letting-go';
-  const home = eng.auth === 'key' ? keyHome(eng) : path.join(os.homedir(), '.gemini');
+  const home = geminiDir(eng) || path.join(os.homedir(), '.gemini');
   const dir = path.join(home, 'antigravity-cli', name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -68,10 +72,12 @@ export function windowsOf(report) {
   return windows;
 }
 
-/** Ask agy how much of the account's quota is left. */
-function usage(launch) {
+/** Ask agy how much of the account's quota is left (`agy usage` has no --gemini-dir: another account's home is its HOME). */
+function usage(eng, launch) {
+  const home = accountHome(eng);
+  const env = home ? { ...launch.env, HOME: home, USERPROFILE: home } : launch.env;
   return new Promise((resolve) => {
-    execFile(launch.file, [...launch.pre, 'usage', '--json'], { env: launch.env, timeout: 30_000, windowsHide: true }, (err, stdout) => {
+    execFile(launch.file, [...launch.pre, 'usage', '--json'], { env, timeout: 30_000, windowsHide: true }, (err, stdout) => {
       if (err) return resolve(null);
       try {
         resolve(JSON.parse(stdout));
@@ -93,7 +99,7 @@ export const ANTIGRAVITY = {
       : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
   args: (eng, cfg) => [
     'acp',
-    ...(eng.auth === 'key' ? ['--gemini-dir', keyHome(eng)] : []),
+    ...(geminiDir(eng) ? ['--gemini-dir', geminiDir(eng)] : []),
     // not yet approved to change anything: every file write is asked about
     '--cli_dir_name',
     settingsFor(eng, !cfg.mode || cfg.mode === 'default'),
@@ -124,7 +130,7 @@ export const ANTIGRAVITY = {
   usageOf: (u) => ({ input: (u.inputTokens ?? 0) + (u.cachedReadTokens ?? 0), cached: u.cachedReadTokens ?? 0, output: u.outputTokens ?? 0 }),
   failure: (text) => (FAILED.test(text) ? text.replace(FAILED, '').trim() : ''),
   async quota(eng, launch) {
-    const report = await usage(launch);
+    const report = await usage(eng, launch);
     const windows = windowsOf(report);
     return Object.keys(windows).length ? { windows } : null;
   },
@@ -134,18 +140,21 @@ export const createAntigravityRunner = (opts) => createAcpRunner(ANTIGRAVITY, op
 
 /** Talk to agy once (for Settings): its models, its tier, and whether it's signed in. */
 export async function askAntigravity(eng, launch, key) {
-  const r = await askAcp(ANTIGRAVITY, eng, launch, key);
+  const r = await askAcp(ANTIGRAVITY, eng, launch, key).catch((x) => {
+    throw /authentication required/i.test(x.message) ? new Error('Antigravity isn’t signed in to a Google account yet: use Sign in') : x;
+  });
   if (eng.auth !== 'key') {
-    const report = await usage(launch);
+    const report = await usage(eng, launch);
     const windows = windowsOf(report);
     if (Object.keys(windows).length) r.windows = windows;
   }
   return r;
 }
 
-/** Sign agy in to a Google account: its own login opens the browser. */
-export async function signInAntigravity(launch) {
-  const p = spawn(launch.file, [...launch.pre, 'acp'], { cwd: launch.cwd, env: launch.env, windowsHide: true });
+/** Sign agy in to a Google account (the one on this computer, or the engine's own): its own login opens the browser. */
+export async function signInAntigravity(eng, launch) {
+  const dir = geminiDir(eng);
+  const p = spawn(launch.file, [...launch.pre, 'acp', ...(dir ? ['--gemini-dir', dir] : [])], { cwd: launch.cwd, env: launch.env, windowsHide: true });
   const conn = rpc(p, { jsonrpc: true, onRequest: () => ({}), onNotify: () => {} });
   try {
     await conn.call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);

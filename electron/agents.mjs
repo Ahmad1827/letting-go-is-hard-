@@ -20,6 +20,7 @@ import { catalog, forget, skillPrompt } from './skills.mjs';
 import { keyOf } from './keys.mjs';
 import { createCodexRunner } from './runners/codex.mjs';
 import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
+import { accountHome } from './runners/shared.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
@@ -311,7 +312,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     signingIn = true;
     const launch = launchOf(eng);
     // Antigravity and Gemini CLI sign in through their own protocol; Codex with `codex login`, Claude Code with `claude auth login`
-    const { ok, error } = eng.runner === 'antigravity' ? await signInAntigravity(launch) : eng.runner === 'gemini' ? await signInGemini(launch) : await new Promise((done) => {
+    const { ok, error } = eng.runner === 'antigravity' ? await signInAntigravity(eng, launch) : eng.runner === 'gemini' ? await signInGemini(eng, launch) : await new Promise((done) => {
       let out = '';
       let p;
       try {
@@ -360,7 +361,10 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     const cmd = resolveCommand(eng.command);
     const root = settings().projectsRoot;
     const via = eng.provider ? gateway.envFor(eng, agent) : {};
-    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env, ...via }, cwd: existsSync(root) ? root : os.homedir() };
+    // another account: each harness keeps its login in a home of its own (Antigravity is told with --gemini-dir)
+    const home = accountHome(eng);
+    const own = !home ? {} : eng.runner === 'codex' ? { CODEX_HOME: home } : eng.runner === 'gemini' ? { GEMINI_CLI_HOME: home } : eng.runner ? {} : { CLAUDE_CONFIG_DIR: home };
+    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env, ...via, ...own }, cwd: existsSync(root) ? root : os.homedir() };
   }
 
   /**
@@ -383,6 +387,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
       if (poolOf(engine(engineId)) === 'metered') addSpend(engineId, model, usd);
     },
     signedOut: (eng) => void signedOut(eng),
+    poolOf: (eng) => poolOf(eng),
     hashOf,
     briefOf,
     rememberBrief,
@@ -484,6 +489,8 @@ export function setupAgents(ipcMain, getWindow, gateway) {
       }
       const out = slim(m);
       if (!out) return;
+      // whose plan the numbers are: the account this engine is on
+      if (out.kind === 'limits') out.pool = poolOf(eng);
       if (out.kind === 'result') {
         out.context = context;
         out.cost = costOf(entry, m);
