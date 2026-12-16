@@ -249,6 +249,11 @@ const listed = await new Promise((resolve) => {
 check(listed.length === 0, 'an agent inside the office gets no tools');
 inside.kill();
 
+// ---------------------------------------------------------------- the console's panels and bar
+
+console.log('console screen:');
+const { fit, visible } = await import('../bin/lib/screen.mjs');
+check(visible(fit('\x1b[1mabcdefghij\x1b[0m', 6)) === 6 && visible('\x1b[32mok\x1b[0m') === 2, 'lines are cut to the width they show at, colours left out of the count');
 server.close();
 for (const c of clients) c.sock.destroy();
 console.log(problems.length ? `\n${problems.length} wrong` : '\nAll good');
