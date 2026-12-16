@@ -11,9 +11,9 @@ import type { AgentView } from '../ui/hud';
  * (see pools.ts):
  *
  * - the Claude plan's usage windows (5-hour, weekly, weekly per model), for
- *   agents on the plan; a ChatGPT plan's windows, for agents on Codex on it
- *   (a Google account's daily quota has no windows: hitting it holds them
- *   until it starts over);
+ *   agents on the plan; a ChatGPT plan's windows, for agents on Codex on it;
+ *   a Google account's quota window (weekly on Plus and up), for agents on
+ *   Antigravity on it;
  * - the spending cap (USD a day, a month), for agents on engines paid by the
  *   token: other providers, or Claude on an API key.
  *
@@ -139,7 +139,7 @@ export function describePace(r: PaceReading, mode: PacerMode, pool: Paced = 'pla
   const pct = (x?: number) => `${Math.round((x ?? 0) * 100)}%`;
   const where = `${windowName(r.window!)} ${r.window!.startsWith('spend_') ? `at ${pct(r.used)} of the cap` : `usage ${pct(r.used)}`}${mode === 'steady' ? `, ${pct(r.allowed)} allowed by now` : ''}`;
   const when = r.until ? ` until about ${clock(r.until)}` : '';
-  const who = pool === 'metered' ? 'on engines paid by the token ' : pool === 'chatgpt' ? 'on the ChatGPT plan ' : '';
+  const who = pool === 'metered' ? 'on engines paid by the token ' : pool === 'chatgpt' ? 'on the ChatGPT plan ' : pool === 'google' ? 'on the Google account ' : '';
   return r.state === 'slow' ? `Slowing down (${where}): nobody ${who}starts anything of their own${when}.` : `Paused (${where}): whoever was working ${who}is on hold${when}.`;
 }
 
@@ -147,8 +147,8 @@ export function describePace(r: PaceReading, mode: PacerMode, pool: Paced = 'pla
 
 let mode: PacerMode = 'guard';
 let settings: Settings | null = null;
-/** The plans' windows: Claude's, and a ChatGPT plan's (from Codex). */
-const limits: Record<'plan' | 'chatgpt', Limits | null> = { plan: null, chatgpt: null };
+/** The plans' windows: Claude's, a ChatGPT plan's (from Codex), a Google account's (from Antigravity). */
+const limits: Record<'plan' | 'chatgpt' | 'google', Limits | null> = { plan: null, chatgpt: null, google: null };
 let spend: SpendStatus | null = null;
 let staff: AgentView[] = [];
 const readings: Record<Paced, PaceReading> = { plan: { state: 'go' }, chatgpt: { state: 'go' }, google: { state: 'go' }, metered: { state: 'go' } };
@@ -187,7 +187,7 @@ function update() {
   const next: Record<Paced, PaceReading> = {
     plan: readPace(limits.plan, mode),
     chatgpt: readPace(limits.chatgpt, mode),
-    google: { state: 'go' },
+    google: readPace(limits.google, mode),
     metered: readPace(spend ? { windows: spend.windows, at: spend.at } : null, mode),
   };
   for (const pool of PACED) {
@@ -196,7 +196,7 @@ function update() {
     const now = next[pool].state;
     if (now === 'stop' && was !== 'stop') {
       // the moment a pause starts: whoever is working on this pool goes on hold
-      const why = `Pacing ${pool === 'metered' ? 'spending' : pool === 'chatgpt' ? 'the ChatGPT plan' : 'usage'}: {name} is on hold. ${describePace(next[pool], mode, pool)}`;
+      const why = `Pacing ${pool === 'metered' ? 'spending' : pool === 'chatgpt' ? 'the ChatGPT plan' : pool === 'google' ? 'the Google account' : 'usage'}: {name} is on hold. ${describePace(next[pool], mode, pool)}`;
       const ids = staff.filter((a) => a.real && !overridden.has(a.id) && BUSY.has(a.status.phase) && poolOfView(a) === pool).map((a) => a.id);
       acting = true;
       for (const id of ids) {

@@ -1,7 +1,7 @@
 import { bus } from '../bus';
 import { DEFAULT_SETTINGS, engineIn, type AgentUsage, type Limits } from '../agents/crew';
 import { nextTeamName } from '../agents/roles';
-import { describePace, spanName, type Paced, type PaceReading } from '../agents/pacer';
+import { describePace, spanName, windowName, type Paced, type PaceReading } from '../agents/pacer';
 import { poolOfEngine, usd, type SpendStatus } from '../agents/pools';
 import type { PacerMode } from '../agents/pace';
 import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Role, Settings, SkillInfo, Team, TermEntry } from '../agents/types';
@@ -290,7 +290,9 @@ function initUsage() {
   let spend: SpendStatus | null = null;
   /** A ChatGPT plan's windows, as Codex reports them. */
   let chatgpt: Limits | null = null;
-  /** Someone works on Codex or Gemini CLI on its plan: its section is worth showing. */
+  /** A Google account's quota windows, as Antigravity reports them. */
+  let google: Limits | null = null;
+  /** Someone works on Codex, Antigravity or Gemini CLI on its plan: its section is worth showing. */
   const onPlan = (pool: 'chatgpt' | 'google') => settings.engines.some((e) => poolOfEngine(settings, e.id) === pool);
   /** Anyone working on an engine paid by the token, or a cap set: the spending section is worth showing. */
   const spendMatters = () =>
@@ -340,7 +342,7 @@ function initUsage() {
       parts.push(p, el('p', 'hint', 'Settings → Pace & usage picks how the pacer works.'));
     }
 
-    // a ChatGPT plan (Codex) and a Google account (Gemini CLI): each watched on its own
+    // a ChatGPT plan (Codex) and a Google account (Antigravity): each watched on its own
     if (onPlan('chatgpt')) {
       parts.push(el('b', undefined, 'Your ChatGPT plan (Codex)'));
       const ws = Object.entries(chatgpt?.windows ?? {});
@@ -361,8 +363,26 @@ function initUsage() {
         parts.push(p);
       }
     }
-    if (onPlan('google'))
-      parts.push(el('b', undefined, 'Your Google account (Gemini CLI)'), el('p', 'hint', 'Google doesn’t say how much of the daily quota is left. If it runs out, whoever is on Gemini CLI is held until it starts over (midnight in California) and nobody else stops.'));
+    if (onPlan('google')) {
+      parts.push(el('b', undefined, 'Your Google account (Antigravity)'));
+      const ws = Object.entries(google?.windows ?? {});
+      if (ws.length) {
+        const table = el('table', 'usage-table');
+        for (const [k, w] of ws) {
+          const tr = el('tr');
+          const bar = el('td');
+          bar.append(meter(w.utilization));
+          tr.append(el('td', undefined, windowName(k)), bar, el('td', undefined, `${Math.round(w.utilization * 100)}%`), el('td', 'hint', `resets ${resetsAt(w.resetsAt)}`));
+          table.append(tr);
+        }
+        parts.push(table, el('p', 'hint', 'The models in a group share it, used up in proportion to what the tokens cost.'));
+      } else parts.push(el('p', 'hint', 'Numbers come in once someone works on Antigravity. (Gemini CLI doesn’t report them: if its quota runs out, whoever is on it is held until it starts over.)'));
+      if (pace && real && pace.mode !== 'off') {
+        const p = el('p', `pace-line pace-${pace.readings.google.state}`);
+        p.append(el('b', undefined, 'Pacer: '), describePace(pace.readings.google, pace.mode, 'google'));
+        parts.push(p);
+      }
+    }
 
     // engines paid by the token: what's been spent, against the cap
     if (spendMatters()) {
@@ -478,9 +498,10 @@ function initUsage() {
     void refresh(15_000);
   });
   bus.on('usage:limits', (l: Limits) => {
-    // a ChatGPT plan's windows (from Codex) have their own section
-    if (l.pool === 'chatgpt') {
-      chatgpt = l;
+    // a ChatGPT plan's windows (from Codex) and a Google account's (from Antigravity) have their own sections
+    if (l.pool === 'chatgpt' || l.pool === 'google') {
+      if (l.pool === 'chatgpt') chatgpt = l;
+      else google = l;
       renderPop();
       return;
     }

@@ -6,9 +6,9 @@ import type { AgentEvent, AgentStatus, Decision, Handoff, Idea, Phase, Picture, 
 export type SpendKind = 'work' | 'answers' | 'ideas' | 'team' | 'handovers';
 
 /** One of the plan's usage windows, as Claude Code reports it. */
-export interface UsageWindow { utilization: number; resetsAt: number }
+export interface UsageWindow { utilization: number; resetsAt: number; /** When it began, where the window's length isn't known from its name. */ startsAt?: number }
 /** The plan's usage windows (e.g. five_hour, seven_day) and when they were last reported. */
-export interface Limits { status?: string; windows: Record<string, UsageWindow>; at: number; /** Whose plan: Claude's unless it says (pools.ts). */ pool?: 'plan' | 'chatgpt' }
+export interface Limits { status?: string; windows: Record<string, UsageWindow>; at: number; /** Whose plan: Claude's unless it says (pools.ts). */ pool?: 'plan' | 'chatgpt' | 'google' }
 /** What one agent has used so far: tokens, and what that would cost at API prices. */
 export interface AgentUsage {
   tokens: number;

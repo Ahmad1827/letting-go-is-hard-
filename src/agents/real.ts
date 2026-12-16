@@ -20,7 +20,7 @@ type Msg =
   | { kind: 'results'; results: { id: string; error: boolean; text: string }[] }
   | { kind: 'permission'; requestId: string; tool: string; input: Record<string, unknown>; description: string }
   | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
-  | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow>; /** whose plan: Claude's unless it says */ pool?: 'chatgpt' }
+  | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow>; /** whose plan: Claude's unless it says */ pool?: 'chatgpt' | 'google' }
   | { kind: 'note'; text: string }
   /** Text as it's being written, a few pieces at a time; the whole message follows as 'assistant'. */
   | { kind: 'delta'; text: string }
@@ -451,8 +451,8 @@ export class RealCrew implements Crew {
   private heldForLimit = new Map<Pool, Set<string>>();
   private limitTimer = new Map<Pool, number>();
   /** The plan's usage windows as last reported. */
-  /** The plans' usage windows: Claude's, and a ChatGPT plan's. */
-  private windows: Record<'plan' | 'chatgpt', Record<string, UsageWindow>> = { plan: {}, chatgpt: {} };
+  /** The plans' usage windows: Claude's, a ChatGPT plan's, a Google account's. */
+  private windows: Record<'plan' | 'chatgpt' | 'google', Record<string, UsageWindow>> = { plan: {}, chatgpt: {}, google: {} };
   private teams = new Map<string, TeamState>();
   private line: string[] = [];
 
@@ -619,13 +619,13 @@ export class RealCrew implements Crew {
   private limitHit(agentId: string, resetsAt?: number, spend = false) {
     const who = this.staff.get(agentId);
     const pool: Pool = spend ? 'metered' : who ? this.poolOf(who) : 'plan';
-    const windows = pool === 'plan' || pool === 'chatgpt' ? this.windows[pool] : {};
+    const windows = pool === 'plan' || pool === 'chatgpt' || pool === 'google' ? this.windows[pool] : {};
     const full = Object.values(windows).filter((w) => w.utilization >= 0.98 && w.resetsAt * 1000 > Date.now());
     const reset = resetsAt ? resetsAt * 1000 : full.length ? Math.max(...full.map((w) => w.resetsAt * 1000)) : Date.now() + 30 * 60_000;
     const d = new Date(reset);
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const at = d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-    const what = spend ? 'spending cap' : pool === 'metered' ? 'API usage limit' : pool === 'chatgpt' ? "ChatGPT plan's usage limit" : pool === 'google' ? "Google account's daily quota" : "plan's usage limit";
+    const what = spend ? 'spending cap' : pool === 'metered' ? 'API usage limit' : pool === 'chatgpt' ? "ChatGPT plan's usage limit" : pool === 'google' ? "Google account's quota" : "plan's usage limit";
     this.note(agentId, `Hit the ${what} (lifts about ${at})`);
     const held = this.heldForLimit.get(pool) ?? new Set<string>();
     for (const [id, s] of this.staff)

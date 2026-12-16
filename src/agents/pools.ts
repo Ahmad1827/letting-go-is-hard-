@@ -4,7 +4,7 @@ import type { EngineConfig, Settings } from './types';
  * Who pays for an engine's work, which decides what watches it:
  * - 'plan': the Claude subscription, watched through its usage windows
  * - 'chatgpt': Codex on a ChatGPT plan, watched through that plan's windows
- * - 'google': Gemini CLI on a Google account (its daily quota has no windows to watch)
+ * - 'google': Antigravity (or Gemini CLI) on a Google account, watched through its quota's window
  * - 'metered': paid by the token (another provider, or Claude on an API key), watched by the spending cap
  * - 'free': a model on this computer, nothing to watch
  * electron/settings.mjs has the same rule (poolOf).
