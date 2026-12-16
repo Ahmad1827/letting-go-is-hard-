@@ -364,7 +364,8 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     // another account: each harness keeps its login in a home of its own (Antigravity is told with --gemini-dir)
     const home = accountHome(eng);
     const own = !home ? {} : eng.runner === 'codex' ? { CODEX_HOME: home } : eng.runner === 'gemini' ? { GEMINI_CLI_HOME: home } : eng.runner ? {} : { CLAUDE_CONFIG_DIR: home };
-    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env, ...via, ...own }, cwd: existsSync(root) ? root : os.homedir() };
+    // LETTING_GO_AGENT: they work in the office, so its MCP server (lgih mcp) offers them nothing
+    return { file: cmd.file, pre: cmd.pre, env: { ...process.env, ...GIT_ENV, ...cmd.env, ...eng.env, ...via, ...own, LETTING_GO_AGENT: '1' }, cwd: existsSync(root) ? root : os.homedir() };
   }
 
   /**

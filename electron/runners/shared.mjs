@@ -14,6 +14,9 @@ export { resolveModel, priceCall } from '../gateway/server.mjs';
  * those set up for this folder. Each is { name, command, args, env } or
  * { name, url, headers }.
  */
+/** The office's own MCP server (lgih mcp), however it was added. */
+export const isOffice = (name, s) => name === 'letting-go' || (/(^|[\\/])lgih(\.cmd|\.mjs)?$/i.test(String(s?.command ?? '')) && (s?.args ?? []).includes('mcp')) || (s?.args ?? []).some((a) => /lgih\.mjs$/i.test(String(a)));
+
 export function mcpServers(cwd) {
   let conf;
   try {
@@ -23,6 +26,8 @@ export function mcpServers(cwd) {
   }
   const all = { ...(conf.mcpServers ?? {}), ...(conf.projects?.[cwd]?.mcpServers ?? {}) };
   return Object.entries(all)
+    // the office's own (lgih mcp): an agent inside it doesn't hand work back to it
+    .filter(([name, s]) => !isOffice(name, s))
     .map(([name, s]) => {
       if (s.url) return { name, url: s.url, headers: s.headers ?? {}, transport: s.type === 'sse' ? 'sse' : 'http' };
       if (s.command) return { name, command: s.command, args: s.args ?? [], env: s.env ?? {} };
