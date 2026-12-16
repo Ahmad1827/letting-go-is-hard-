@@ -2191,13 +2191,8 @@ export class RealCrew implements Crew {
         s.orders = null;
         s.ordersPictures = [];
         void this.startWork(agentId, s.idea);
-      } else if (s.idea) {
-        this.setPhase(s, 'queued');
-        s.place = 0;
-        this.line.push(agentId);
-        this.note(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
-        this.refreshLine();
-      } else if (msg.ok && s.chatting) {
+      } else if (s.idea) this.pitchOrStart(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
+      else if (msg.ok && s.chatting) {
         // answered the owner; back to waiting, and the countdown to a pitch starts again
         s.chatting = null;
         this.research(agentId);
@@ -2312,6 +2307,32 @@ export class RealCrew implements Crew {
   }
 
   // ---------------------------------------------------------------- the office
+
+  /** Pitches on: what they'd start on goes to the owner first. Off (the default): they start on it. */
+  private get pitching() {
+    return this.settings.pitches === true;
+  }
+
+  /**
+   * Their idea (or plan) is ready: in line to pitch it, or with pitches off,
+   * straight to work, unless the window is hidden and nothing new starts.
+   */
+  private pitchOrStart(agentId: string, waiting: string) {
+    const s = this.staff.get(agentId)!;
+    const idea = s.idea!;
+    if (!this.pitching && !this.background) {
+      s.seen.add(idea.title);
+      if (idea.handoff) s.parcel = null;
+      this.note(agentId, `Starting on "${idea.title}"`);
+      void this.startWork(agentId, idea);
+      return;
+    }
+    this.setPhase(s, 'queued');
+    s.place = 0;
+    this.line.push(agentId);
+    this.note(agentId, waiting);
+    this.refreshLine();
+  }
 
   private leaveLine(agentId: string) {
     const s = this.staff.get(agentId)!;
