@@ -192,7 +192,7 @@ export async function startConsole(office) {
   });
 
   console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
-  console.log(peopleLines(first));
+  console.log(peopleLines(first, engines));
   screen.start();
   redraw();
 
@@ -366,10 +366,11 @@ function projectHere(st) {
 
 
 /** Who works here, a line each: the console's opening. */
-function peopleLines(s) {
+function peopleLines(s, engines) {
+  const modelName = (a) => engines.find((e) => e.id === a.engineId)?.labels?.[a.model] || a.model;
   const out = [];
   if (!s.agents.length) out.push(c.dim('Nobody works here yet: F2 (or /hire) brings someone in.'));
-  for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${a.model}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
+  for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${modelName(a)}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
   out.push(...needsYou(s));
   return out.join('\n');
 }
