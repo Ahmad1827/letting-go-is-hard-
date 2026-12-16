@@ -88,6 +88,8 @@ function summary(a: AgentView) {
     team: team?.name ?? null,
     role: a.role ?? null,
     tokens: a.usage?.tokens ?? 0,
+    /** This turn's tokens so far, climbing as they work. */
+    turn: a.usage?.turn ?? 0,
     needsYou: approvals.some((p) => p.id === a.id) || pitch?.id === a.id,
     pitch: a.status.pitch ? { title: a.status.pitch.title, project: a.status.pitch.project } : null,
     lastLine: a.term.length ? a.term[a.term.length - 1].n : -1,
