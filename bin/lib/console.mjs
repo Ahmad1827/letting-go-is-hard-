@@ -26,6 +26,7 @@ const HELP = `${c.bold('Talking')}
   /task <message>           a job for whoever is free (or someone new)
 ${c.bold('Seeing')}
   /status   /log <agent> [-n 40]   /watch <agent|team|all>   /detail (everything, or short again)
+  ctrl+o or /more [agent]   the last thing cut short (a very long message, an error), in full
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
@@ -37,7 +38,7 @@ ${c.bold('People')}
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
 
 export async function startConsole(office) {
@@ -228,6 +229,7 @@ export async function startConsole(office) {
       if (screen.panel) return screen.panel.key(str, key ?? {});
       if (key?.name === 'f2') return openPeople();
       if (key?.name === 'f3') return openSkills();
+      if (key?.ctrl && key.name === 'o') return showMore();
     } catch (e) {
       return print(e instanceof Said ? c.red(e.message) : c.red(String(e?.stack ?? e)));
     }
@@ -247,6 +249,15 @@ export async function startConsole(office) {
     screen.end();
     process.exit(0);
   });
+
+  /** The last thing cut short (someone's, if named), whole. */
+  function showMore(name) {
+    const key = String(name ?? '').replace(/^@/, '').toLowerCase();
+    const all = latest?.cut() ?? [];
+    const item = [...all].reverse().find((x) => !key || x.name.toLowerCase().startsWith(key));
+    if (!item) return print(c.dim(key ? `Nothing of ${name}’s was cut short.` : 'Nothing was cut short: everything’s on screen.'));
+    print(`${who(item.name)} ${c.dim('(in full)')}\n${item.text.replace(/\r/g, '')}`);
+  }
 
   /** A message to someone, a few people, a team or everyone. */
   async function tell(to, text) {
@@ -278,6 +289,8 @@ export async function startConsole(office) {
           process.stdout.write('\x1b[2J\x1b[H');
           keyed.clear();
           return screen.draw();
+        case 'more':
+          return showMore(rest[0]);
         case 'people':
           return openPeople();
         case 'skills':
