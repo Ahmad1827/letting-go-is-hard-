@@ -8,10 +8,15 @@ import path from 'node:path';
 /** Where the app says how to reach it (LETTING_GO_HOME moves it, the same as for the app). */
 export const HOME = process.env.LETTING_GO_HOME || path.join(os.homedir(), '.letting-go');
 
-/** Something the terminal says plainly, without a stack trace. */
-export class Said extends Error {}
+/** Something the terminal says plainly, without a stack trace; `closed`: the office isn't running. */
+export class Said extends Error {
+  constructor(message, { closed = false } = {}) {
+    super(message);
+    this.closed = closed;
+  }
+}
 
-const NOT_OPEN = 'The office isn’t open: start Letting Go Is Hard first.';
+const NOT_OPEN = 'The office isn’t running: lgih start starts it (or open Letting Go Is Hard).';
 /** The app is there but busy: on Linux a dialog it's showing stops it answering until it's closed. */
 const NO_ANSWER = 'The app didn’t answer. If it’s showing a dialog, answer that first.';
 
@@ -21,7 +26,7 @@ export async function connect() {
   try {
     info = JSON.parse(readFileSync(path.join(HOME, 'remote.json'), 'utf8'));
   } catch {
-    throw new Said(NOT_OPEN);
+    throw new Said(NOT_OPEN, { closed: true });
   }
   const sock = net.connect(info.port, '127.0.0.1');
   sock.setEncoding('utf8');
@@ -37,7 +42,7 @@ export async function connect() {
     // a file left behind by an app that's gone
     sock.once('error', () => {
       clearTimeout(timer);
-      reject(new Said(NOT_OPEN));
+      reject(new Said(NOT_OPEN, { closed: true }));
     });
   });
 
@@ -92,8 +97,8 @@ export async function connect() {
 
   return {
     version: welcome.value.version,
-    /** Ask the office something; its answer, or a Said with why not. */
-    call(method, params = {}) {
+    /** Ask the office something; its answer, or a Said with why not (timeoutMs: give up sooner). */
+    call(method, params = {}, { timeoutMs = 70_000 } = {}) {
       if (closed) return Promise.reject(new Said('The office closed.'));
       const id = ++next;
       return new Promise((resolve, reject) => {
@@ -101,7 +106,7 @@ export async function connect() {
         const timer = setTimeout(() => {
           waiting.delete(id);
           reject(new Said(NO_ANSWER));
-        }, 70_000);
+        }, timeoutMs);
         waiting.set(id, {
           resolve: (v) => (clearTimeout(timer), resolve(v)),
           reject: (e) => (clearTimeout(timer), reject(e)),
