@@ -1076,7 +1076,12 @@ export class RealCrew implements Crew {
       s.resumeNext = !!s.session;
       return this.resume(agentId, 'stopped', 'Picking the job back up');
     }
-    if (s.alive) this.send(agentId, message);
+    if (s.alive && s.phase === 'research' && !s.orders && !s.parcel && s.role !== 'worker') {
+      // looking around for an idea of their own: the owner's ask comes first, and a job from it needs no approval
+      s.chatting = text;
+      s.asker = null;
+      this.send(agentId, content(CHAT(says), pictures));
+    } else if (s.alive) this.send(agentId, message);
     else if (s.role === 'worker') this.wake(agentId, says, pictures);
     else {
       // a question or a chat gets an answer; only something to do becomes a pitch
