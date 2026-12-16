@@ -487,7 +487,7 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
 - `electron/terminal.mjs`: puts lgih on the PATH (with how to start the app) and adds its MCP server to your own agents.
 - `electron/login.mjs`: starting the office hidden when you log in.
-- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console, watching, waiting, starting the office, the MCP server and setup.
+- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console (with its status bar and panels), watching, waiting, starting the office, the MCP server and setup.
 - `plugin/letting-go/`: the Claude Code plugin (listed in `.claude-plugin/marketplace.json`).
 - `scripts/terminal-check.mjs`: runs lgih and its MCP server against a stand-in office (`node scripts/terminal-check.mjs`).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.
