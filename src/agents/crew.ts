@@ -188,6 +188,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: '',
   defaultSkills: [],
   approvals: 'auto',
+  pitches: false,
   onClose: 'ask',
   ...PACE_DEFAULTS,
   spendCap: { day: 0, month: 0 },

@@ -115,6 +115,7 @@ function status() {
     queue,
     shipped: shipped ?? 0,
     autoApprove,
+    pitches: settings?.pitches === true,
     pacer: pace ? { mode: pace.mode, pools: Object.fromEntries((pools as Paced[]).map((p) => [p, readingOf(p)])) } : null,
     projectsRoot: settings?.projectsRoot ?? null,
   };
@@ -284,6 +285,13 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     const a = agentOf(p.agent);
     bus.emit('agent:ideas', { id: a.id, on: !!p.on });
     return { agent: a.name, ideas: !!p.on };
+  },
+  /** Pitches on (what they'd start on waits for an OK) or off (they start straight away; whatever's waiting starts). */
+  pitches(p) {
+    if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
+    const on = !!p.on;
+    bus.emit('settings:save', { ...settings, pitches: on });
+    return { pitches: on };
   },
   autoapprove(p) {
     bus.emit('autoapprove', !!p.on);

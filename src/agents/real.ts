@@ -435,8 +435,11 @@ export class RealCrew implements Crew {
   /** New settings; a changed wait restarts the countdown for anyone waiting to pitch. */
   set settings(next: Settings) {
     const was = this.current.pitchAfterMin;
+    const pitched = this.current.pitches === true;
     this.current = next;
     if (next.pitchAfterMin !== was) for (const [id, s] of this.staff) if (s.phase === 'idle' && s.resting && !s.held) this.rest(id, s.resting === 'always');
+    // pitches just turned off: whatever was waiting for an OK starts
+    if (pitched && next.pitches !== true) this.startTheLine();
   }
   /** Whose work the pacer says to slow down (see pacer.ts): nobody there goes looking for ideas of their own. */
   private slow = new Set<Pool>();
@@ -778,12 +781,8 @@ export class RealCrew implements Crew {
       this.note(agentId, `Back to reading ${s.parcel.name}`);
       this.plan(agentId);
     } else if ((phase === 'queued' || phase === 'pitching') && s.idea) {
-      // still has the idea: straight back in line
-      this.setPhase(s, 'queued');
-      s.place = 0;
-      this.line.push(agentId);
-      this.note(agentId, `Still has the idea for ${s.idea.project}, waiting to see ${OWNER}`);
-      this.refreshLine();
+      // still has the idea: straight back in line (or, with pitches off, to work)
+      this.pitchOrStart(agentId, `Still has the idea for ${s.idea.project}, waiting to see ${OWNER}`);
     } else if (phase === 'research' && s.session?.cwd === '' && s.orders) {
       // working out what the owner asked: same conversation, so they still know what they'd looked at
       this.research(agentId, RESUME_RESEARCH);
@@ -1266,6 +1265,8 @@ export class RealCrew implements Crew {
         this.research(id);
       }
     }
+    // back from the background with pitches off: what waited (nothing new starts while hidden) starts now
+    if (!on && !this.pitching) this.startTheLine();
     this.checkAllDone();
   }
 
@@ -2015,7 +2016,7 @@ export class RealCrew implements Crew {
             const idea = this.parsePitch(s, part.text);
             if (idea && (s.phase === 'research' || s.phase === 'queued')) {
               s.idea = idea;
-              this.note(agentId, `${s.orders ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
+              this.note(agentId, `${s.orders || !this.pitching ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
             }
             const team = this.teamOf(s);
             if (team && s.role === 'manager' && s.phase === 'work') this.parseAssignments(team, part.text);
@@ -2043,7 +2044,7 @@ export class RealCrew implements Crew {
           this.bridge.answer(agentId, msg.requestId, true, msg.input);
         } else if (researching) {
           // asked by the owner: the pitch is only how the job starts, no approval needed
-          const why = s.chatting && !s.asker ? `Not yet: end with the pitch block describing the job and you'll start on it right away, no approval needed.` : `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`;
+          const why = (s.chatting && !s.asker) || !this.pitching ? `Not yet: end with the pitch block describing the job and you'll start on it right away, no approval needed.` : `You're only researching right now. Don't change anything; pitch the idea to ${OWNER} first.`;
           this.bridge.answer(agentId, msg.requestId, false, msg.input, why);
           this.note(agentId, `(tried to ${text} while researching; told no)`);
         } else if (this.autoApprove) {
@@ -2191,13 +2192,8 @@ export class RealCrew implements Crew {
         s.orders = null;
         s.ordersPictures = [];
         void this.startWork(agentId, s.idea);
-      } else if (s.idea) {
-        this.setPhase(s, 'queued');
-        s.place = 0;
-        this.line.push(agentId);
-        this.note(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
-        this.refreshLine();
-      } else if (msg.ok && s.chatting) {
+      } else if (s.idea) this.pitchOrStart(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
+      else if (msg.ok && s.chatting) {
         // answered the owner; back to waiting, and the countdown to a pitch starts again
         s.chatting = null;
         this.research(agentId);
@@ -2312,6 +2308,46 @@ export class RealCrew implements Crew {
   }
 
   // ---------------------------------------------------------------- the office
+
+  /** Pitches on: what they'd start on goes to the owner first. Off (the default): they start on it. */
+  private get pitching() {
+    return this.settings.pitches === true;
+  }
+
+  /**
+   * Their idea (or plan) is ready: in line to pitch it, or with pitches off,
+   * straight to work, unless the window is hidden and nothing new starts.
+   */
+  private pitchOrStart(agentId: string, waiting: string) {
+    const s = this.staff.get(agentId)!;
+    const idea = s.idea!;
+    if (!this.pitching && !this.background) {
+      s.seen.add(idea.title);
+      if (idea.handoff) s.parcel = null;
+      this.note(agentId, `Starting on "${idea.title}"`);
+      void this.startWork(agentId, idea);
+      return;
+    }
+    this.setPhase(s, 'queued');
+    s.place = 0;
+    this.line.push(agentId);
+    this.note(agentId, waiting);
+    this.refreshLine();
+  }
+
+  /** Pitches turned off: everyone waiting in line starts on theirs. */
+  private startTheLine() {
+    if (this.background) return;
+    for (const id of [...this.line]) {
+      const s = this.staff.get(id);
+      if (!s?.idea || s.held) continue;
+      this.leaveLine(id);
+      s.seen.add(s.idea.title);
+      if (s.idea.handoff) s.parcel = null;
+      this.note(id, `Starting on "${s.idea.title}" (pitches are off)`);
+      void this.startWork(id, s.idea);
+    }
+  }
 
   private leaveLine(agentId: string) {
     const s = this.staff.get(agentId)!;

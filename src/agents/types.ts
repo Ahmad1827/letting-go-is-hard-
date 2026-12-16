@@ -203,6 +203,11 @@ export interface Settings {
    * 'full': nothing is checked or asked (bypass permissions).
    */
   approvals: 'auto' | 'ask' | 'full';
+  /**
+   * On: what someone would start on (an idea, a request, a package's plan) is pitched to the owner
+   * and waits for an OK. Off (the default): they start on it straight away.
+   */
+  pitches?: boolean;
   /** Minutes someone with nothing to do waits before going looking for an idea to pitch. */
   pitchAfterMin: number;
   /**

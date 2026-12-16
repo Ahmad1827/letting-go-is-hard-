@@ -36,6 +36,8 @@ const DEFAULTS = {
   defaultSkills: [],
   /** 'auto': Claude Code's auto mode decides what's safe; 'ask': anything that changes files asks first. */
   approvals: 'auto',
+  /** On: what agents would start on is pitched and waits for an OK. Off: they start straight away. */
+  pitches: false,
   /** Minutes with nothing to do before someone goes looking for an idea to pitch. */
   pitchAfterMin: 5,
   /** Model for looking around for ideas, to keep pitching cheap ('' = their own model). */
