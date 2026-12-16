@@ -295,6 +295,8 @@ const CACHE_COLD_MS = 55 * 60_000;
 const COLD_CONTEXT = 30_000;
 
 const TELL_WINDOW_MS = 10 * 60_000;
+/** How long after the owner asked someone something they can pass it on as the owner's request. */
+const RELAY_MS = 10 * 60_000;
 
 /** A manager ended a turn, the job isn't done, and no worker has a task: nothing would ever happen next. */
 const STALLED = (workers: string) => `(Office note: your turn ended, but nobody on your team has a task, so ${workers} are all waiting for you and nothing is happening. If you meant someone to do something, you haven't asked them yet: hand it out now with an assign block. If what's left is yours, carry on with it. If everything is merged and working, finish with your summary and TEAM DONE. Only if you need ${OWNER} to answer something first, say what in one line and stop.)`;
@@ -1411,6 +1413,12 @@ export class RealCrew implements Crew {
     } else s.mail.push(message);
   }
 
+  /** A colleague passing on what the owner asked them: it's the owner's request, with the owner's own words to go by. */
+  private relay(fromId: string, toId: string, text: string, ownerWords: string) {
+    const from = this.nameOf(fromId);
+    this.say(toId, `${from} passes on a request from ${OWNER}: ${text}\n\n(What ${OWNER} told ${from}: "${short(ownerWords, 600)}")`, [], { from, text });
+  }
+
   /** Everyone else in the office, for the start of a session, so they know who to ask. */
   private roster(agentId: string) {
     const rows = [...this.staff].filter(([id]) => id !== agentId).map(([id, o]) => {
@@ -1432,7 +1440,7 @@ export class RealCrew implements Crew {
     const everyone = [...this.staff.keys()].filter((id) => id !== agentId);
     for (const m of text.matchAll(TELL)) {
       try {
-        const raw = JSON.parse(m[1]) as { to?: string; text?: string; fyi?: boolean };
+        const raw = JSON.parse(m[1]) as { to?: string; text?: string; fyi?: boolean; for_owner?: boolean };
         const to = String(raw.to ?? '').trim().toLowerCase().replace(/^@/, '');
         if (!raw.text) continue;
         const named = (ids: string[]) => {
@@ -1457,7 +1465,10 @@ export class RealCrew implements Crew {
         }
         recent.push(now);
         this.told.set(agentId, recent);
-        for (const id of targets) this.deliver(agentId, id, raw.text, raw.fyi === true);
+        // the owner's request passed on: only if the owner did just ask them something
+        const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
+        if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
+        for (const id of targets) (asked ? this.relay(agentId, id, raw.text, asked) : this.deliver(agentId, id, raw.text, raw.fyi === true));
       } catch {
         this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
       }
