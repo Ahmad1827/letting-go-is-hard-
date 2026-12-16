@@ -1644,7 +1644,8 @@ export class RealCrew implements Crew {
     const text = (prompt ?? LOOK_AROUND) + avoid + (looking && prompt !== RESUME_RESEARCH ? this.projectsBrief() : '');
     // researching only ever ends in an answer or a pitch block, never in the work itself
     this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
-    this.note(agentId, s.orders ? 'Working out what that means' : 'Looking through the projects for something to improve');
+    // say what they're on: an order, a message to answer, or ideas of their own
+    this.note(agentId, s.orders ? 'Working out what that means' : s.chatting ? 'Looking into it' : 'Looking through the projects for something to improve');
     this.emitNow(agentId, 'thinking');
   }
 
