@@ -86,9 +86,15 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
         print(`${head}${c.green('●')} ${e.name}${arg}${count}`, { key: `steps:${data.agent}:${turns.get(data.agent) ?? 0}` });
         return;
       }
-      case 'out':
-        if (e.error) print(`${head}${c.red(`⎿ ${clip(String(e.text ?? '').split('\n').find((l) => l.trim()) ?? 'failed', w - 2)}`)}`);
+      case 'out': {
+        if (!e.error) return;
+        const text = String(e.text ?? '');
+        const first = text.split('\n').find((l) => l.trim()) ?? 'failed';
+        const more = text.trim() !== first.trim() || first.length > w - 2;
+        if (more) keepCut(data.name, text);
+        print(`${head}${c.red(`⎿ ${clip(first, w - 2)}`)}${more ? c.dim(' (ctrl+o)') : ''}`);
         return;
+      }
       case 'note':
         if (WORTH.test(e.text)) print(`${head}${c.dim(c.italic(clip(e.text, w)))}`);
         return;
