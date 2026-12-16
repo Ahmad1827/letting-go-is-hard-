@@ -309,6 +309,13 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     const got = (await office?.skills?.list(a.status.engine)) ?? { skills: [] };
     return { agent: a.id, name: a.name, chosen: a.skills, skills: got.skills, error: got.error ?? null };
   },
+  /** Pick someone's skills: exactly these (none means any installed skill that fits). */
+  'skills.set'(p) {
+    const a = agentOf(p.agent);
+    const skills = Array.isArray(p.skills) ? [...new Set((p.skills as unknown[]).map(String).filter(Boolean))] : [];
+    bus.emit('agent:skills', { id: a.id, skills });
+    return { agent: a.id, name: a.name, skills };
+  },
 };
 
 function decideAsk(p: Params, ok: boolean) {
