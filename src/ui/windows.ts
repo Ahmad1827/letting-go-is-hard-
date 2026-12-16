@@ -936,7 +936,7 @@ function terminalSection() {
     el('p', 'hint', 'Your own agents can use the office too: add its tools to them and they can hand jobs to your office’s agents and wait for the result (approving stays with you). Agents working inside the office never get them.'),
     tools,
     toolHint,
-    el('p', 'hint', 'For Claude Code there’s also a plugin with /office commands: in Claude Code, /plugin marketplace add Ahmad1827/letting-go-is-hard- then /plugin install letting-go@letting-go-is-hard.'),
+    el('p', 'hint', 'For Claude Code there’s also a plugin with /letting-go:office and /letting-go:delegate: in Claude Code, /plugin install letting-go --marketplace Ahmad1827/letting-go-is-hard- (then you don’t need Add to Claude Code above).'),
   );
   const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
   const showCli = (c: CliStatus) => {
