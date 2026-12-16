@@ -54,7 +54,8 @@ The styles, as they are on Max 5x:
 | Pacer | pause before a limit | pause before a limit | spread evenly | pause before a limit |
 
 On **Pro** conversations are shorter, there are fewer messages and Normal has no subagents. On **Max 20x** Normal keeps longer conversations, 24/7 runs at full effort with
-everything on, and large jobs in both go to Opus 5.5. With an **API key** there are no usage windows, so the pacer is off.
+everything on, and large jobs in both go to Opus 5.5. With an **API key** there are no usage windows: the pacer
+keeps to the spending cap instead (below).
 
 **The pacer** watches your plan's usage windows (5-hour, weekly, and weekly per model):
 
@@ -74,6 +75,16 @@ that has dropped out of the prompt cache costs the whole conversation again.
 Reopening someone the pacer held lets them carry on through that pause. The usage panel says
 what the pacer is doing and until when, and where the last 7 days' usage went, by kind of work
 and by model.
+
+**The spending cap** (*Pace & usage*, a daily and a monthly amount in dollars) is for engines paid
+by the token: anything on an API key (Claude, Codex, Gemini CLI) and the gateway's providers (below). The pacer treats it like a plan's
+window: *pause before a limit* slows down at 80% of it and puts whoever is working on hold at 90%,
+*spread evenly* spreads it over the day and the month. Past the cap nothing more is spent: the
+gateway refuses another provider's calls and a Claude engine on an API key isn't started, and
+everyone it holds gets back to work by themselves at midnight (or on the 1st). Each limit only
+holds the agents it applies to: the plan's windows hold the people on your plan, the cap holds
+the people on engines paid by the token, and a model on this computer is never held. The usage
+panel shows today's and this month's spending against the cap, and what it went on by model.
 
 **Matching the model and effort to the job**: every pitch says whether the job is small, medium
 or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
@@ -245,10 +256,48 @@ plugin installs can't wait for you, so they decide for themselves and say so in 
 summary. Open the app again to bring the window back.
 
 **Settings** (the gear on the right): your projects folder, your AI engines, which engine and model new
-hires use, approvals, and what closing does. An engine is any Claude Code-compatible command
-plus environment variables and a model list. Claude Code is built in; point it at another
-LLM with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, or another account with
-`CLAUDE_CONFIG_DIR`.
+hires use, approvals, and what closing does. An engine says which agent harness someone works
+in and whose models it runs on. Claude Code on your plan is built in; *Add engine* adds:
+
+| Engine | Runs in | Paid by |
+|---|---|---|
+| **Codex** (OpenAI) | OpenAI's own agent, `codex app-server` | your ChatGPT plan (default), or an OpenAI API key |
+| **Gemini CLI** (Google) | Google's own agent, `gemini --acp` | your Google account (default), or a Gemini API key |
+| Claude Code, another account | Claude Code (`CLAUDE_CONFIG_DIR`) | that account's plan |
+| OpenRouter, DeepSeek, Ollama, any OpenAI-compatible API | Claude Code, through a gateway in the app | the token (Ollama and other local models: free) |
+
+GPT and Gemini work best in the harnesses they were trained for, so Codex and Gemini CLI run them
+with their own tools and instructions; install them with `npm install -g @openai/codex` and
+`npm install -g @google/gemini-cli`. On the plan, *Sign in* runs their own login (the browser
+opens). On a key, the key is kept encrypted by the app (Electron's safeStorage; on Linux without a
+keyring it is only obscured, and Settings says so), never written into their own settings, and
+every call is priced for the spending cap.
+
+*Load models* lists what the login or key can use; pick a **main** model (stands in for Sonnet:
+does the work), optionally a **light** one (for Haiku: small jobs and looking for ideas) and a
+**large** one (for Opus: large jobs when the pace matches the model to the job). On a key, prices
+per million tokens are filled in from OpenRouter's public price list where it has them; check
+them, since they're what the spending cap counts. *Test* checks it starts, is signed in (or the
+key works) and offers the models picked.
+
+**Mixed teams:** everyone works together whatever they run on. A team can have a Codex manager
+with a Gemini CLI worker and a Claude Code worker: the manager hands out pieces with assign
+blocks, each worker builds theirs on their own branch, and the reports come back to the manager to
+merge, the same as an all-Claude team. They share the office's instructions and your MCP servers
+(the ones set up for Claude Code), and each harness is told about its own tools. Claude Code's
+skills and plugins stay with Claude Code; an agent in Codex or Gemini CLI asks you things in plain
+words instead of a question box.
+
+Each plan is watched on its own: Claude's windows hold the people on Claude, a ChatGPT plan's
+5-hour and weekly windows (shown in the usage panel) hold the people on Codex, a Google account's
+daily quota holds the people on Gemini CLI until it starts over (midnight in California), and the
+spending cap holds the people on a key. A harness that's signed out, or a key that's turned down,
+holds only the agents on that engine.
+
+The **gateway** (for OpenRouter, DeepSeek, Ollama and other OpenAI-compatible APIs, which have no
+agent of their own) sits between Claude Code and the provider, translating Anthropic's Messages API
+both ways, so every tool, permission, skill and worktree works the same. Web search goes through
+OpenRouter's own search; other providers say there is none rather than making results up.
 
 **Work Board:** click the corkboard in Ahmad's office (or *Board* on the right) to see everyone, grouped by team, with where they are in the cycle, what they're
 doing, the project and branch, and how long they've been at it.
@@ -345,7 +394,13 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 
 - `electron/main.mjs`: the desktop window.
 - `electron/agents.mjs`: runs one headless Claude Code session per agent and prepares worktrees.
-- `electron/settings.mjs`: saved settings and AI engines.
+- `electron/settings.mjs`: saved settings and AI engines, and who pays for each (plan, by the token, or free).
+- `electron/gateway/`: the gateway that runs Claude Code on other providers: `anthropic.mjs` (the Messages API side), `responses.mjs`, `gemini.mjs` and `chat.mjs` (one per provider API), `providers.mjs` (presets, model lists, prices), `memory.mjs` (reasoning and signatures kept between steps), `server.mjs`.
+- `electron/keys.mjs`: providers' API keys, encrypted.
+- `electron/spend.mjs`: money spent on engines paid by the token, and the spending cap.
+- `scripts/gateway-check.mjs`: runs the real Claude Code through the gateway against stand-in providers (`node scripts/gateway-check.mjs`).
+- `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `gemini.mjs` (Gemini CLI's ACP mode), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices).
+- `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.
 - `electron/projects.mjs`, `electron/preload.cjs`: read-only scan of the projects folder, exposed to the page.
 - `scripts/dev.mjs`: starts Vite and opens Electron on it.
@@ -363,6 +418,8 @@ CRTs glowing, and says goodbye before the app quits. Running agents are stopped 
 - `src/ui/windows.ts`: Settings and the Work Board.
 - `src/ui/deck.ts`, `src/ui/shell.ts`, `electron/shell.mjs`: the terminal view and its shells, which outlive the app.
 - `src/agents/pace.ts`: the *Pace & usage* presets.
+- `src/agents/pacer.ts`: the pacer: the plan's windows and the spending cap, each holding only its own agents.
+- `src/agents/pools.ts`: who pays for an engine's work (the same rule as `electron/settings.mjs`).
 - `src/ui/paste.ts`: pasting and dropping pictures into text boxes, and packages to hand over (the chip, the HANDOFF.md form).
 - `electron/handoff.mjs`: copies a hand-off into the app's data, leaves secret files out, and writes its MANIFEST.md and HANDOFF.md.
 - `src/audio/lofi.ts`: the generated lo-fi music.
