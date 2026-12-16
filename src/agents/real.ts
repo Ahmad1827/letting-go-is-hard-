@@ -495,6 +495,8 @@ export class RealCrew implements Crew {
 
   /** Everyone restored is back (see restore): what an office just started waits for before taking requests. */
   allBack: Promise<unknown> = Promise.resolve();
+  /** Restored, and not yet back to what they were doing. */
+  private returning = new Set<string>();
 
   restore(save: CrewSave, ready?: Promise<unknown>) {
     for (const p of save.staff) {
@@ -528,6 +530,7 @@ export class RealCrew implements Crew {
     } catch {
       // nothing remembered
     }
+    for (const p of save.staff) this.returning.add(p.id);
     this.allBack = Promise.resolve(ready).then(() =>
       Promise.all(
         save.staff.map(
@@ -536,7 +539,8 @@ export class RealCrew implements Crew {
               window.setTimeout(() => {
                 done();
                 const s = this.staff.get(p.id);
-                if (!s) return; // fired while the projects were loading
+                // fired while the projects were loading, or they've been given something since: that comes first
+                if (!s || !this.returning.delete(p.id)) return;
                 if (s.held) this.emitNow(p.id, 'idle', 'On hold');
                 else this.resume(p.id, p.phase);
               }, 300 + i * 500),
@@ -1014,6 +1018,8 @@ export class RealCrew implements Crew {
   say(agentId: string, text: string, pictures: Picture[] = []) {
     const s = this.staff.get(agentId);
     if (!s) return;
+    // just restored and not back yet: this is what they come back to (resume() would start over on top of it)
+    if (this.returning.delete(agentId)) this.note(agentId, 'Back at the office');
     // talking to someone with a pitch waiting means "not that, do this instead"
     if (s.pitched || (s.phase === 'queued' && s.idea)) return this.decide(agentId, { kind: 'instead', text, pictures });
     // a package they couldn't make a plan for: try again, with these words
@@ -1377,6 +1383,7 @@ export class RealCrew implements Crew {
     const from = this.nameOf(fromId);
     const mate = !!s.team && this.staff.get(fromId)?.team === s.team;
     const message = `${from} (${mate ? 'teammate' : 'colleague'}) says: ${text}`;
+    if (this.returning.delete(toId)) this.note(toId, 'Back at the office');
     this.note(toId, `${from}: ${text}`, { k: 'user', from, text });
     if (s.held) s.inbox.push(message);
     // needs no answer: it goes along with whatever they're told next
