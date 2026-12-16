@@ -213,7 +213,7 @@ const FOLLOW_UP = (text: string, idea: Idea) => `${text}
 
 (${OWNER} is talking to you about the job you finished here. For reference:
 ${jobBrief(idea)}
-Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new in a different project, don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
+Answer from what you did, and only change things if ${OWNER} asks you to. If instead ${OWNER} wants something new (a different job, or work in another folder), don't start on it: reply with one sentence and end with a line that says only: NEW JOB)`;
 
 const PITCH_FORMAT = `\`\`\`pitch
 {"project": "<sub-folder name, or a short new folder name for a new project>", "title": "<short title>", "summary": "<2-3 sentences: what and why>", "steps": ["<step>", "<step>", "<step>"], "size": "<small | medium | large>"}
