@@ -493,6 +493,9 @@ export class RealCrew implements Crew {
     };
   }
 
+  /** Everyone restored is back (see restore): what an office just started waits for before taking requests. */
+  allBack: Promise<unknown> = Promise.resolve();
+
   restore(save: CrewSave, ready?: Promise<unknown>) {
     for (const p of save.staff) {
       this.staff.set(p.id, {
@@ -525,14 +528,20 @@ export class RealCrew implements Crew {
     } catch {
       // nothing remembered
     }
-    void Promise.resolve(ready).then(() =>
-      save.staff.forEach((p, i) =>
-        window.setTimeout(() => {
-          const s = this.staff.get(p.id);
-          if (!s) return; // fired while the projects were loading
-          if (s.held) this.emitNow(p.id, 'idle', 'On hold');
-          else this.resume(p.id, p.phase);
-        }, 300 + i * 500),
+    this.allBack = Promise.resolve(ready).then(() =>
+      Promise.all(
+        save.staff.map(
+          (p, i) =>
+            new Promise<void>((done) =>
+              window.setTimeout(() => {
+                done();
+                const s = this.staff.get(p.id);
+                if (!s) return; // fired while the projects were loading
+                if (s.held) this.emitNow(p.id, 'idle', 'On hold');
+                else this.resume(p.id, p.phase);
+              }, 300 + i * 500),
+            ),
+        ),
       ),
     );
   }
