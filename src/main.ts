@@ -3,6 +3,7 @@ import './style.css';
 import { OfficeScene } from './scenes/OfficeScene';
 import { initHud } from './ui/hud';
 import './agents/pacer';
+import './remote';
 
 initHud();
 

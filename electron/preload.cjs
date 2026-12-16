@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld('office', {
     signIn: (engine) => ipcRenderer.invoke('engine:sign-in', engine),
   },
   /** Money spent on engines paid by the token, against the spending cap. */
+  /** The terminal's way in (`lgih`, electron/remote.mjs): its requests, the office's answers, and what happens. */
+  remote: {
+    onCall: (cb) => ipcRenderer.on('remote:call', (_e, cid, method, params) => cb(cid, method, params)),
+    reply: (cid, ok, value) => ipcRenderer.send('remote:reply', cid, ok, value),
+    event: (name, data) => ipcRenderer.send('remote:event', name, data),
+  },
   spend: {
     get: () => ipcRenderer.invoke('spend:get'),
     onUpdate: (cb) => ipcRenderer.on('spend:update', (_e, s) => cb(s)),
