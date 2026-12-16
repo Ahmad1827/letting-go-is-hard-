@@ -1,6 +1,6 @@
 {
   "name": "letting-go",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Hand jobs to your Letting Go Is Hard office's agents (Claude Code, Codex, Antigravity), wait for them and read their work, from Claude Code. Needs the app running and its lgih command (Settings → The terminal → Install lgih).",
   "author": { "name": "Ahmad1827" },
   "homepage": "https://github.com/Ahmad1827/letting-go-is-hard-",
