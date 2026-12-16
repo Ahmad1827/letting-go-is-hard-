@@ -6,6 +6,7 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
+import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
 import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
 
@@ -122,7 +123,17 @@ function status() {
 }
 
 /** A message as the agent reads it: about the project the terminal is in, if it said. */
-const withProject = (text: string, project?: unknown) => (project ? `(This is about the project at ${String(project)}.)\n\n${text}` : text);
+/**
+ * A message as the agent reads it: about the folder the terminal is in, if it
+ * said. That folder is where the work happens (the office keeps it, see
+ * RealCrew.workHere): a pitch block names it by its full path.
+ */
+function withProject(text: string, project?: unknown) {
+  if (!project) return text;
+  const where = String(project);
+  bus.emit('project:here', where);
+  return `(This is about the project at ${where}, the folder ${OWNER} has open in the terminal. Work there, in that folder itself; in a pitch block, "project" is "${where}".)\n\n${text}`;
+}
 
 /** Wait for something the office does next, or give up. */
 function next<T>(event: string, pick: (...args: never[]) => T | undefined, ms: number): Promise<T | undefined> {
