@@ -4,13 +4,15 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { connect, Said } from './lib/client.mjs';
-import { c, pitchText, statusTable, termLine, who } from './lib/render.mjs';
+import { c, needsYou, pitchText, statusTable, termLine, who } from './lib/render.mjs';
+import { follow } from './lib/watch.mjs';
 
 const HELP = `${c.bold('lgih')}: your Letting Go Is Hard office, from the terminal (the app must be running).
 
 ${c.bold('See')}
   lgih status                      who's doing what, and what's waiting for you
-  lgih log <agent> [-n 40]         their terminal
+  lgih watch [<agent|team>...]     everyone's work as it happens (--quiet: less chatter)
+  lgih log <agent> [-n 40] [-f]    their terminal (-f: and follow it)
 
 ${c.bold('Give work')}
   lgih tell <agent|team> <message>     say something to someone, or to a team
@@ -39,7 +41,7 @@ ${c.bold('Options')}
 `;
 
 /** Arguments: words, and --flags (with a value unless they're switches). */
-const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h']);
+const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q']);
 function parse(argv) {
   const words = [];
   const flags = {};
@@ -87,7 +89,8 @@ async function main() {
   try {
     await run(office, cmd, rest, flags);
   } finally {
-    office.close();
+    // following goes on until Ctrl+C (or the app closes)
+    if (!office.following) office.close();
   }
 }
 
@@ -101,7 +104,23 @@ async function run(office, cmd, rest, flags) {
     }
     case 'log': {
       const r = await call('log', { agent: need(rest[0], 'whose log'), lines: flags.lines ?? 40 });
-      return out(flags, r, [`${who(r.name)} ${c.dim(`· ${r.status.doing}${r.status.project ? ` · ${r.status.project}` : ''}`)}`, ...r.term.map((e) => termLine(e, { full: true, indent: '  ' }))].join('\n'));
+      out(flags, r, [`${who(r.name)} ${c.dim(`· ${r.status.doing}${r.status.project ? ` · ${r.status.project}` : ''}`)}`, ...r.term.map((e) => termLine(e, { full: true, indent: '  ' }))].join('\n'));
+      if (flags.f || flags.follow) return keepFollowing(office, [r.agent], flags, (data) => console.log(termLine(data.entry, { full: true, indent: '  ' })));
+      return;
+    }
+    case 'watch': {
+      const f = await follow(office, (text) => console.log(text), { only: rest, quiet: !!(flags.quiet || flags.q) });
+      if (!flags.json) {
+        console.log(c.dim(`Watching ${rest.length ? rest.join(', ') : 'the office'}. Ctrl+C to stop.`));
+        const waiting = needsYou(f.status);
+        if (waiting.length) console.log(waiting.join('\n').replace(/^\n/, ''));
+      }
+      office.following = true;
+      office.onClose(() => {
+        console.log(c.dim('The office closed.'));
+        process.exit(0);
+      });
+      return;
     }
     case 'tell':
     case 'say': {
@@ -191,6 +210,17 @@ async function run(office, cmd, rest, flags) {
     default:
       throw new Said(`No command “${cmd}”. (lgih help)`);
   }
+}
+
+/** Stay connected, showing one agent's new lines, until Ctrl+C or the app closes. */
+async function keepFollowing(office, ids, flags, show) {
+  office.following = true;
+  await office.listen((event, data) => {
+    if (event !== 'line' || !ids.includes(data.agent)) return;
+    if (flags.json) console.log(JSON.stringify(data.entry));
+    else show(data);
+  });
+  office.onClose(() => process.exit(0));
 }
 
 /** Someone free for a job, when nobody was named: idle first, then whoever's on break. */
