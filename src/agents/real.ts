@@ -2273,11 +2273,16 @@ export class RealCrew implements Crew {
     try {
       const raw = JSON.parse(m[1]) as { project?: string; title?: string; summary?: string; steps?: string[]; size?: string; untouched?: string[]; decisions?: string[] };
       if (!raw.project || !raw.title) return null;
-      const known = this.projects.find((p) => p.name === raw.project);
+      // the terminal's folder, by its path or its name, comes before a project of the same name in the projects folder
+      const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+      const asked = raw.project.trim().replace(/[\\/]+$/, '');
+      const here = [...this.here].find((p) => p === asked) ?? [...this.here].find((p) => name(p) === asked);
+      const known = here ? null : this.projects.find((p) => p.name === raw.project);
       const team = this.teamOf(s);
       return {
-        project: raw.project,
-        path: known?.path ?? null,
+        project: here ? name(here) : raw.project,
+        path: here ?? known?.path ?? null,
+        ...(here ? { here: true } : {}),
         title: raw.title,
         summary: raw.summary ?? '',
         steps: Array.isArray(raw.steps) ? raw.steps.map(String) : [],
