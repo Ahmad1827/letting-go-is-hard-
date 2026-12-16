@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Said } from './client.mjs';
 import { c, needsYou, pitchText, statusTable, termLine, who } from './render.mjs';
 import { follow } from './watch.mjs';
+import { lastWords, startWait } from './wait.mjs';
 
 export const HELP = `${c.bold('lgih')}: your Letting Go Is Hard office, from the terminal (the app must be running).
 
@@ -21,6 +22,8 @@ ${c.bold('Give work')}
   lgih tell <agent|team> <message>     say something to someone, or to a team
   lgih task <message> [--to <agent|team>] [--new [--engine <e>] [--model <m>]]
                                    a job: for someone, a team, or someone new
+      --wait [--timeout <min>]     stay till it's done, showing the work, and say what came of it
+                                   (exit code 0 done, 2 waiting for you, 3 still working)
   lgih hire [--engine <e>] [--model <m>] [--task <message>]
   lgih team new <name> --manager <agent> --workers <a,b> [--task <message>]
   lgih team disband|join|leave ...
@@ -44,7 +47,7 @@ ${c.bold('Options')}
 `;
 
 /** Arguments: words, and --flags (with a value unless they're switches). */
-const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q']);
+const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q', 'wait', 'w']);
 export function parse(argv) {
   const words = [];
   const flags = {};
@@ -113,20 +116,19 @@ export async function run(office, cmd, rest, flags, print = console.log) {
     case 'tell':
     case 'say': {
       const s = await call('status');
-      const r = await call('say', { to: need(rest[0], 'who to tell'), text: need(rest.slice(1).join(' '), 'what to tell them'), project: projectOf(flags, s.projectsRoot) });
-      return out(flags, r, `${c.green('✓')} Told ${r.team ? c.bold(r.to) : who(r.to)}.`);
+      return deliver(office, s, { to: need(rest[0], 'who to tell'), text: need(rest.slice(1).join(' '), 'what to tell them'), project: projectOf(flags, s.projectsRoot) }, flags, print);
     }
     case 'task': {
       const s = await call('status');
       const text = need(rest.join(' '), 'the job');
       const project = projectOf(flags, s.projectsRoot);
       if (flags.new || (!flags.to && !s.agents.length)) {
-        const r = await call('hire', { engine: flags.engine, model: flags.model, task: text, project });
-        return out(flags, r, `${c.green('✓')} Hired ${who(r.name)} for it.`);
+        // someone new walks in first; the job goes to them once they're there (and once it's being waited for)
+        const h = await call('hire', { engine: flags.engine, model: flags.model });
+        out(flags, h, `${c.green('✓')} Hired ${who(h.name)} for it.`);
+        return deliver(office, await call('status'), { to: h.agent, text, project }, flags, print);
       }
-      const to = flags.to ?? pickFree(s);
-      const r = await call('say', { to, text, project });
-      return out(flags, r, `${c.green('✓')} ${r.team ? `The team ${c.bold(r.to)} has` : `${who(r.to)} has`} it.${project ? c.dim(` (about ${project})`) : ''}`);
+      return deliver(office, s, { to: flags.to ?? pickFree(s), text, project }, flags, print);
     }
     case 'hire': {
       const s = await call('status');
@@ -198,6 +200,43 @@ export async function run(office, cmd, rest, flags, print = console.log) {
     default:
       throw new Said(`No command “${cmd}”. (lgih help)`);
   }
+}
+
+/**
+ * A message (a job) to someone or a team; with --wait, stay until it's done (or
+ * they need you), showing their work as it happens, and end with what they said.
+ * The exit code says how it went: 0 done, 2 waiting for you, 3 still working.
+ */
+async function deliver(office, s, msg, flags, print) {
+  const out = (value, text) => print(flags.json ? JSON.stringify(value, null, 2) : text);
+  if (!(flags.wait || flags.w)) {
+    const r = await office.call('say', msg);
+    return out(r, `${c.green('✓')} ${r.team ? `The team ${c.bold(r.to)} has` : `${who(r.to)} has`} it.${msg.project ? c.dim(` (about ${msg.project})`) : ''}`);
+  }
+  // whose work to wait for: the person, or everyone on the team
+  const key = String(msg.to).toLowerCase();
+  const team = s.teams.find((t) => t.id === key || t.name.toLowerCase() === key);
+  const ids = team ? s.agents.filter((a) => a.team === team.name).map((a) => a.id) : [s.agents.find((a) => a.id === key || a.name.toLowerCase() === key || a.name.toLowerCase().startsWith(key))?.id].filter(Boolean);
+  const after = Object.fromEntries(s.agents.map((a) => [a.id, a.lastLine]));
+  const minutes = Number(flags.timeout) || 30;
+  const w = await startWait(office, ids, {
+    after,
+    timeoutMs: minutes * 60_000,
+    onLine: flags.json ? undefined : (data) => print(`${who(data.name)}  ${termLine(data.entry).split('\n').join('\n          ')}`),
+  });
+  const named = team ? `The team ${team.name}` : (s.agents.find((x) => x.id === ids[0])?.name ?? msg.to);
+  if (!flags.json) print(c.dim(`${named} has it. Waiting till it’s done (up to ${minutes} min; Ctrl+C stops waiting, not the work)...`));
+  const r = await office.call('say', msg);
+  if (!ids.length) ids.push(r.agent);
+  const done = await w.result;
+  const said = lastWords(done.lines);
+  const value = { state: done.state, to: r.to, said, needs: done.needs ?? null };
+  process.exitCode = { done: 0, 'needs-you': 2, 'still-working': 3, gone: 1 }[done.state] ?? 0;
+  if (flags.json) return print(JSON.stringify(value, null, 2));
+  if (done.state === 'done') print(`${c.green('✔ Done.')}${said.length ? `\n${said.map((x) => `${who(x.agent)}: ${x.text}`).join('\n')}` : ''}`);
+  else if (done.state === 'needs-you') print(`${c.yellow('▲ Waiting for you:')}\n${needsYou({ approvals: done.needs.approvals, pitch: done.needs.pitch, queue: [] }).join('\n').replace(/^\n/, '')}`);
+  else if (done.state === 'still-working') print(c.yellow(`Still working after ${minutes} min: lgih watch ${r.to.toLowerCase()} follows it.`));
+  else print(c.red(`${r.to} isn’t here any more.`));
 }
 
 /** Stay connected, showing one agent's new lines, until Ctrl+C or the app closes. */
