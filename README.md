@@ -112,6 +112,11 @@ Other ways tokens are saved without hurting the work:
 - **Conversations that go in circles are cut off:** 12 messages to colleagues in 10 minutes at most. Unticked, they stop looking for ideas and go back to idle
 once their current job is done.
 
+**No pitches by default.** Whatever someone would start on (what you ask for, a request a
+colleague passes on, a package's plan, or with *Come up with ideas* ticked, an idea of their own)
+they start straight away, on its own branch. Settings → Approvals → *Ask me before they start*
+(or `lgih pitches on`) brings the pitches back: then it goes like this.
+
 1. **Research**: looks through the folders in `~/proiecte` (in the conference room and the archive).
 2. **Queue**: walks to the line outside Ahmad's office. One pitches at a time, three
    wait at the door, the rest wait at their desks.
