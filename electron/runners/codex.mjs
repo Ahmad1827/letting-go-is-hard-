@@ -14,6 +14,12 @@ import { app } from 'electron';
 import { rpc } from './rpc.mjs';
 import { mcpServers, pictureFiles, priceCall, resolveModel, textOf } from './shared.mjs';
 
+/**
+ * Codex's token count without the input it read from the cache: each step reads
+ * the whole conversation again, which the plan's limits hardly count.
+ */
+const used = (t) => Math.max(0, (t?.totalTokens ?? 0) - (t?.cachedInputTokens ?? 0));
+
 /** The office's permission modes as Codex's sandbox, approval policy and reviewer. */
 function policyFor(mode) {
   switch (mode) {
@@ -319,7 +325,7 @@ export function createCodexRunner({ emit, hooks }) {
           if (usd !== undefined) e.cost += usd;
           if (d('totalTokens')) hooks.spend(e.eng.id, e.model ?? '', usd);
         }
-        emit(id, { kind: 'usage', tokens: (u.total.totalTokens ?? 0) - (e.base?.totalTokens ?? 0) });
+        emit(id, { kind: 'usage', tokens: used(u.total) - used(e.base) });
         break;
       }
       case 'account/rateLimits/updated':
@@ -338,7 +344,7 @@ export function createCodexRunner({ emit, hooks }) {
         e.turn = null;
         const info = t.error?.codexErrorInfo;
         const code = typeof info === 'string' ? info : info && typeof info === 'object' ? Object.keys(info)[0] : '';
-        const tokens = (e.total?.totalTokens ?? 0) - (e.base?.totalTokens ?? 0);
+        const tokens = used(e.total) - used(e.base);
         const limited = code === 'usageLimitExceeded' || /SpendLimitExceeded$/.test(code);
         const full = [e.limits?.primary, e.limits?.secondary].filter((w) => w && w.usedPercent >= 100 && w.resetsAt);
         const resetsAt = code === 'usageLimitExceeded' && full.length ? Math.max(...full.map((w) => w.resetsAt)) : undefined;
