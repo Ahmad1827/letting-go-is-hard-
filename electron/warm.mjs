@@ -45,6 +45,48 @@ export function worthKeeping(b) {
   return hourLong(b);
 }
 
+/**
+ * Claude's prices in USD per million tokens (input, output), and what reading
+ * the cache costs as a share of the input price. From Anthropic's pricing page;
+ * longest names first, so claude-opus-5-5 isn't taken for claude-opus-5.
+ */
+const PRICES = [
+  ['claude-fable-5-2', 8, 40, 0.025],
+  ['claude-mythos-5-2', 8, 40, 0.025],
+  ['claude-fable-5-1', 10, 50, 0.025],
+  ['claude-mythos-5-1', 10, 50, 0.025],
+  ['claude-fable-5', 10, 50, 0.1],
+  ['claude-mythos-5', 10, 50, 0.1],
+  ['claude-opus-5-5', 4, 20, 0.05],
+  ['claude-opus-5', 5, 25, 0.1],
+  ['claude-opus-4-8', 5, 25, 0.1],
+  ['claude-opus-4-7', 5, 25, 0.1],
+  ['claude-opus-4-6', 5, 25, 0.1],
+  ['claude-opus-4-5', 5, 25, 0.1],
+  ['claude-sonnet-5-5', 2, 10, 0.05],
+  ['claude-sonnet-5', 2, 10, 0.1],
+  ['claude-sonnet-4-6', 3, 15, 0.1],
+  ['claude-haiku-5-5', 0.1, 0.5, 0.1],
+  ['claude-haiku-4-5', 1, 5, 0.1],
+];
+
+/**
+ * What a refresh cost in USD, from Anthropic's usage for it; undefined for a
+ * model with no price here. Writing the 1-hour cache is twice the input price.
+ */
+export function priceRefresh(model = '', usage = {}) {
+  const id = String(model).toLowerCase().replace(/\[.*\]$/, '');
+  const row = PRICES.find(([name]) => id === name || id.startsWith(`${name}-`) || id.startsWith(`${name}@`));
+  if (!row) return undefined;
+  let [, input, output, read] = row;
+  const read_ = usage.cache_read_input_tokens ?? 0;
+  const written = usage.cache_creation_input_tokens ?? 0;
+  const fresh = usage.input_tokens ?? 0;
+  // Haiku 5.5 costs more past 100,000 tokens of prompt
+  if (row[0] === 'claude-haiku-5-5' && read_ + written + fresh > 100_000) [input, output] = [0.5, 2.5];
+  return (fresh * input + read_ * input * read + written * input * 2 + (usage.output_tokens ?? 0) * output) / 1e6;
+}
+
 /** How often the relay looks for someone due a refresh. */
 const TICK_MS = 30_000;
 
