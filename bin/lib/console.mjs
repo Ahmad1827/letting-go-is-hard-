@@ -35,6 +35,7 @@ ${c.bold('Deciding')}
 ${c.bold('People')}
   /hire [--engine e] [--model m]   /hold /reopen /stop /fire <agent>   /team (or /teams) ...   /engines   /auto on|off
   /pitches on|off   on: what they'd start on waits for your OK; off (the default): they start straight away
+  /warm on|off [--minutes 55] [--hours 12]   keep idle agents' Claude caches warm (off by default)
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** Other words for a command. */
@@ -42,7 +43,7 @@ const ALIAS = { teams: 'team' };
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
 const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
-const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'show', 'tell'];
+const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'warm', 'show', 'tell'];
 
 export async function startConsole(office) {
   let target = null;
