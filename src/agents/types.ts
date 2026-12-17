@@ -250,6 +250,11 @@ export interface Settings {
   pacer: 'off' | 'guard' | 'steady';
   /** Most to spend on engines paid by the token, in USD a day and a month (0 = no limit). */
   spendCap: { day: number; month: number };
+  /**
+   * Keep idle agents' prompt caches from running out (off by default): `minutes` after their last
+   * call the cache is refreshed, for up to `hours` of sitting idle. Claude Code engines only.
+   */
+  keepWarm?: { on: boolean; minutes: number; hours: number };
 }
 
 /** A skill installed in an engine, on offer to the staff. */
