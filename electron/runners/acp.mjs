@@ -234,7 +234,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
     if (failure) return failed(id, e, new Error(failure));
     e.busy = false;
     const u = r?.usage ?? {};
-    const tokens = u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+    // what was really used, without what was read back from the cache (each step reads the whole conversation again)
+    const tokens = Math.max(0, (u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0)) - (u.cachedReadTokens ?? 0));
     if (!e.plan) {
       // priced by the model that did the work ("auto" may have used more than one)
       const byModel = r?._meta?.quota?.model_usage ?? [];
