@@ -45,9 +45,17 @@ export function worthKeeping(b) {
   return hourLong(b);
 }
 
+/** How often the relay looks for someone due a refresh. */
+const TICK_MS = 30_000;
+
 /**
  * hooks:
  * - engine(id): the engine's settings, or undefined
+ * - options(): the keepWarm setting, { on, minutes, hours }
+ * - alive(agent): their Claude Code is still running (a fired or stopped agent's cache is let go)
+ * - blocked(engine): null, or why it mustn't spend now (the spending cap)
+ * - refreshed({ agent, engine, model, usage }): a refresh went through; usage is Anthropic's
+ * - dropped({ agent, engine, why }): someone's cache is no longer kept warm, and why
  */
 export function createWarm({ hooks }) {
   // in the path rather than a header: Claude Code's own login has to go through unchanged
@@ -109,6 +117,80 @@ export function createWarm({ hooks }) {
     kept.set(agent, { engine: engineId, url, headers, body, at, refreshed: 0, status: status || was?.status || '' });
   }
 
+  /** Who's still kept warm, and who's due: called every TICK_MS. */
+  function tick() {
+    const o = hooks.options() ?? {};
+    if (!o.on) return void kept.clear();
+    const now = Date.now();
+    // a cache lasts an hour: refreshing it any later than that is too late
+    const every = Math.min(58, Math.max(5, Number(o.minutes) || 55)) * 60_000;
+    const longest = Math.max(1, Number(o.hours) || 12) * 3_600_000;
+    for (const [agent, k] of kept) {
+      if (k.busy) continue;
+      if (!hooks.alive(agent)) {
+        kept.delete(agent);
+        continue;
+      }
+      if (now - k.at > longest) {
+        drop(agent, k, `idle for more than ${Math.round(longest / 3_600_000)} hours`);
+        continue;
+      }
+      if (now < Math.max(k.at, k.refreshed) + every) continue;
+      // near the plan's limit, or over the spending cap: the refresh would eat into what's left
+      if (k.status && k.status !== 'allowed') continue;
+      if (hooks.blocked(hooks.engine(k.engine))) continue;
+      void refresh(agent, k);
+    }
+  }
+
+  function drop(agent, k, why) {
+    if (kept.get(agent) === k) kept.delete(agent);
+    hooks.dropped?.({ agent, engine: k.engine, why });
+  }
+
+  /**
+   * Send their last call again for a single token. Everything that makes up the
+   * cached prompt (model, system, tools, messages, thinking, effort) stays as it
+   * was, or it would be a different prompt and miss the cache.
+   */
+  async function refresh(agent, k) {
+    k.busy = true;
+    const eng = hooks.engine(k.engine);
+    let up;
+    let j = null;
+    try {
+      up = await fetch(upstreamOf(eng) + k.url, {
+        method: 'POST',
+        headers: { ...k.headers, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ ...k.body, max_tokens: 1, stream: false }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      j = await up.json().catch(() => null);
+    } catch (e) {
+      // the network: try again next time round
+      k.busy = false;
+      return;
+    }
+    k.busy = false;
+    // a newer call came in meanwhile: that one's kept now
+    if (kept.get(agent) !== k) return;
+    const status = up.headers.get('anthropic-ratelimit-unified-status');
+    if (status) k.status = status;
+    if (!up.ok) {
+      // a limit or a busy moment passes; anything else (a login that ran out, a request it won't take) doesn't
+      if (up.status === 429 || up.status === 529 || up.status >= 500) return void (k.refreshed = Date.now());
+      return drop(agent, k, `Anthropic turned the refresh down (${up.status}: ${j?.error?.message ?? 'no reason given'})`);
+    }
+    const usage = j?.usage ?? {};
+    hooks.refreshed({ agent, engine: k.engine, model: j?.model || k.body.model, usage });
+    // nothing read from the cache: it had already gone, and this call wrote it again; no use going on
+    if (!usage.cache_read_input_tokens) return drop(agent, k, 'the cache had already run out');
+    k.refreshed = Date.now();
+  }
+
+  const timer = setInterval(tick, TICK_MS);
+  timer.unref?.();
+
   const server = http.createServer((req, res) => {
     // /w/<secret>/<engine>/<agent>/<the API path>
     const url = new URL(req.url, 'http://x');
@@ -127,7 +209,16 @@ export function createWarm({ hooks }) {
           resolve(port);
         });
       }),
-    stop: () => server.close(),
+    stop: () => {
+      clearInterval(timer);
+      server.close();
+    },
+    /** Let go of an agent's cache now (fired, or gone for good). */
+    forget: (agent) => kept.delete(agent),
+    /** Who's kept warm right now. */
+    get keeping() {
+      return kept.size;
+    },
     /** What Claude Code needs to go through the relay. */
     envFor(eng, agent = '-') {
       return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/w/${secret}/${encodeURIComponent(eng.id)}/${encodeURIComponent(agent)}` };
