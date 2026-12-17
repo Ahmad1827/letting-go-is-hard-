@@ -93,7 +93,7 @@ With this on, their Claude Code runs through a relay on this computer that passe
 Anthropic untouched (with their own login) and keeps their last step. 55 minutes after it (you
 pick, up to 58), the relay sends that step again, word for word, for a single token: that only
 reads the cache, at a twentieth to a tenth of the input price by model, and the hour starts over.
-Nothing is added to their conversation. Every refresh costs about 1/20 to 1/40 of writing the
+Nothing is added to their conversation. Every refresh costs about 1/20 to 1/80 of writing the
 cache again, so it pays off when idle agents usually get something to do within a day. It stops by
 itself after the hours you set (12 to begin with), when their Claude Code stops, near your plan's
 limits, over the spending cap, when Anthropic turns a refresh down, or when a refresh finds the
