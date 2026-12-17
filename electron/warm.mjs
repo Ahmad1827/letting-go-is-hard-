@@ -22,6 +22,29 @@ const HOP = new Set(['host', 'connection', 'content-length', 'transfer-encoding'
 /** Not passed back: fetch has already undone the compression and the chunking. */
 const HOP_BACK = new Set(['connection', 'content-length', 'transfer-encoding', 'keep-alive', 'content-encoding']);
 
+/** Anywhere in the request asks for the 1-hour cache. */
+function hourLong(b) {
+  const marked = (x) => x?.cache_control?.ttl === '1h';
+  if (marked(b)) return true;
+  const blocks = (c) => (Array.isArray(c) ? c : []);
+  if (blocks(b.system).some(marked) || blocks(b.tools).some(marked)) return true;
+  return blocks(b.messages).some((m) => blocks(m.content).some(marked));
+}
+
+/**
+ * A call worth keeping warm: a conversation with tools (an agent's own, not
+ * Claude Code's side jobs such as titles) on the 1-hour cache (a 5-minute one
+ * is long gone before anyone could refresh it). Not one thinking on a fixed
+ * budget either: the refresh can't ask for one token without changing the
+ * budget, and changing it would miss the very cache it's there to keep.
+ */
+export function worthKeeping(b) {
+  if (!b || !Array.isArray(b.messages) || !b.messages.length) return false;
+  if (!Array.isArray(b.tools) || !b.tools.length) return false;
+  if (b.thinking?.type === 'enabled') return false;
+  return hourLong(b);
+}
+
 /**
  * hooks:
  * - engine(id): the engine's settings, or undefined
@@ -30,12 +53,19 @@ export function createWarm({ hooks }) {
   // in the path rather than a header: Claude Code's own login has to go through unchanged
   const secret = randomBytes(16).toString('hex');
   let port = 0;
+  /**
+   * Each agent's last call worth keeping warm: { engine, url, headers, body,
+   * at (when it was sent), refreshed (when it was last refreshed), status
+   * (Anthropic's word on the plan's usage: allowed, allowed_warning, rejected) }.
+   */
+  const kept = new Map();
 
   /** Where the engine's calls really go: its own ANTHROPIC_BASE_URL, or Anthropic. */
   const upstreamOf = (eng) => (eng?.env?.ANTHROPIC_BASE_URL || ANTHROPIC).replace(/\/+$/, '');
 
   async function relay(req, res, engineId, agent, rest, search) {
     const eng = hooks.engine(engineId);
+    const at = Date.now();
     const body = await read(req);
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = Array.isArray(v) ? v.join(', ') : v;
@@ -58,8 +88,25 @@ export function createWarm({ hooks }) {
       if (up.body) for await (const chunk of up.body) res.write(chunk);
     } catch {
       // cut off part way: Claude Code sees the stream end and retries
+      return res.end();
     }
     res.end();
+    if (up.ok && req.method === 'POST' && /\/v1\/messages$/.test(rest)) keep(agent, engineId, rest + search, headers, body, at, up.headers.get('anthropic-ratelimit-unified-status'));
+  }
+
+  /** Hold on to an agent's call, if it's one to keep warm. */
+  function keep(agent, engineId, url, headers, raw, at, status) {
+    let body;
+    try {
+      body = JSON.parse(raw.toString('utf8'));
+    } catch {
+      return;
+    }
+    if (!worthKeeping(body)) return;
+    // a call already in flight when this one started finishes later: the newer one stays
+    const was = kept.get(agent);
+    if (was && was.at > at) return;
+    kept.set(agent, { engine: engineId, url, headers, body, at, refreshed: 0, status: status || was?.status || '' });
   }
 
   const server = http.createServer((req, res) => {
