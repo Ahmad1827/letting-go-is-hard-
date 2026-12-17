@@ -151,14 +151,21 @@ function turnTally() {
   // how big the conversation is: the latest model call's whole input, kept across turns
   let context = 0;
   const inputOf = (u) => (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0);
+  /**
+   * What a call used: its new input (whatever wasn't already cached) and its output.
+   * Every call reads the whole conversation back from the cache, and counting that
+   * each time made a minute's work look like hundreds of thousands of tokens, while
+   * the plan's limits (and the price) hardly count cache reads at all.
+   */
+  const newOf = (u) => (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
   return {
     /** Takes a stream-json event; true if the count changed. */
     see(m) {
       if (m.type !== 'stream_event' || m.parent_tool_use_id) return false;
       const e = m.event;
       if (e?.type === 'message_start') {
-        input = inputOf(e.message?.usage);
-        context = input;
+        input = newOf(e.message?.usage);
+        context = inputOf(e.message?.usage);
         output = e.message?.usage?.output_tokens ?? 0;
         chars = thinking = 0;
         return true;
@@ -173,8 +180,8 @@ function turnTally() {
       }
       if (e?.type === 'message_delta') {
         // a provider behind the gateway only knows the input at the end, so it comes here too
-        const late = inputOf(e.usage);
-        if (late > input) input = context = late;
+        if (newOf(e.usage) > input) input = newOf(e.usage);
+        if (inputOf(e.usage) > context) context = inputOf(e.usage);
         // the call is over: its real output count replaces the estimate
         done += input + (e.usage?.output_tokens ?? output);
         input = output = chars = thinking = 0;
