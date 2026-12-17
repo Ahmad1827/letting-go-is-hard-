@@ -99,7 +99,7 @@ const TICK_MS = 30_000;
  * - refreshed({ agent, engine, model, usage }): a refresh went through; usage is Anthropic's
  * - dropped({ agent, engine, why }): someone's cache is no longer kept warm, and why
  */
-export function createWarm({ hooks }) {
+export function createWarm({ hooks, clock = Date.now }) {
   // in the path rather than a header: Claude Code's own login has to go through unchanged
   const secret = randomBytes(16).toString('hex');
   let port = 0;
@@ -115,7 +115,7 @@ export function createWarm({ hooks }) {
 
   async function relay(req, res, engineId, agent, rest, search) {
     const eng = hooks.engine(engineId);
-    const at = Date.now();
+    const at = clock();
     const body = await read(req);
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = Array.isArray(v) ? v.join(', ') : v;
@@ -163,7 +163,8 @@ export function createWarm({ hooks }) {
   function tick() {
     const o = hooks.options() ?? {};
     if (!o.on) return void kept.clear();
-    const now = Date.now();
+    const due = [];
+    const now = clock();
     // a cache lasts an hour: refreshing it any later than that is too late
     const every = Math.min(58, Math.max(5, Number(o.minutes) || 55)) * 60_000;
     const longest = Math.max(1, Number(o.hours) || 12) * 3_600_000;
@@ -181,8 +182,9 @@ export function createWarm({ hooks }) {
       // near the plan's limit, or over the spending cap: the refresh would eat into what's left
       if (k.status && k.status !== 'allowed') continue;
       if (hooks.blocked(hooks.engine(k.engine))) continue;
-      void refresh(agent, k);
+      due.push(refresh(agent, k));
     }
+    return Promise.all(due);
   }
 
   function drop(agent, k, why) {
@@ -220,14 +222,14 @@ export function createWarm({ hooks }) {
     if (status) k.status = status;
     if (!up.ok) {
       // a limit or a busy moment passes; anything else (a login that ran out, a request it won't take) doesn't
-      if (up.status === 429 || up.status === 529 || up.status >= 500) return void (k.refreshed = Date.now());
+      if (up.status === 429 || up.status === 529 || up.status >= 500) return void (k.refreshed = clock());
       return drop(agent, k, `Anthropic turned the refresh down (${up.status}: ${j?.error?.message ?? 'no reason given'})`);
     }
     const usage = j?.usage ?? {};
     hooks.refreshed({ agent, engine: k.engine, model: j?.model || k.body.model, usage });
     // nothing read from the cache: it had already gone, and this call wrote it again; no use going on
     if (!usage.cache_read_input_tokens) return drop(agent, k, 'the cache had already run out');
-    k.refreshed = Date.now();
+    k.refreshed = clock();
   }
 
   const timer = setInterval(tick, TICK_MS);
@@ -257,6 +259,8 @@ export function createWarm({ hooks }) {
     },
     /** Let go of an agent's cache now (fired, or gone for good). */
     forget: (agent) => kept.delete(agent),
+    /** Look for anyone due now, rather than at the next tick (for scripts/warm-check.mjs); resolves once their refreshes are back. */
+    tick,
     /** Who's kept warm right now. */
     get keeping() {
       return kept.size;
