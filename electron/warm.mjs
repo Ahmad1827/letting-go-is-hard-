@@ -226,13 +226,18 @@ export function createWarm({ hooks, clock = Date.now }) {
       return drop(agent, k, `Anthropic turned the refresh down (${up.status}: ${j?.error?.message ?? 'no reason given'})`);
     }
     const usage = j?.usage ?? {};
-    hooks.refreshed({ agent, engine: k.engine, model: j?.model || k.body.model, usage });
+    try {
+      hooks.refreshed({ agent, engine: k.engine, model: j?.model || k.body.model, usage });
+    } catch (e) {
+      console.error('[keep warm]', e);
+    }
     // nothing read from the cache: it had already gone, and this call wrote it again; no use going on
     if (!usage.cache_read_input_tokens) return drop(agent, k, 'the cache had already run out');
     k.refreshed = clock();
   }
 
-  const timer = setInterval(tick, TICK_MS);
+  // a hook that throws mustn't take the app down: the next tick tries again
+  const timer = setInterval(() => void Promise.resolve().then(tick).catch((e) => console.error('[keep warm]', e)), TICK_MS);
   timer.unref?.();
 
   const server = http.createServer((req, res) => {
