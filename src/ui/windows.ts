@@ -617,6 +617,23 @@ function initSettings() {
         box.append('$', n);
         return box;
       };
+      /** Keeping idle agents' caches warm (electron/warm.mjs). Off by default; not part of the style. */
+      const warm = (draft.keepWarm ??= { on: false, minutes: 55, hours: 12 });
+      const warmOn = el('input');
+      warmOn.type = 'checkbox';
+      warmOn.checked = !!warm.on;
+      warmOn.onchange = () => (warm.on = warmOn.checked);
+      const warmNumber = (key: 'minutes' | 'hours', min: number, max: number) => {
+        const n = el('input');
+        n.type = 'number';
+        n.min = String(min);
+        n.max = String(max);
+        n.step = '1';
+        n.style.width = '4em';
+        n.value = String(warm[key]);
+        n.oninput = () => (warm[key] = Math.min(max, Math.max(min, Math.round(Number(n.value) || 0))));
+        return n;
+      };
       const pickModel = (key: 'workerModel' | 'pitchModel' | 'largeModel', first: string) => {
         const sel = modelOptions(first);
         sel.value = draft[key] ?? '';
@@ -663,6 +680,8 @@ function initSettings() {
         row('Pacer: ', select('pacer', [['off', 'off'], ['guard', 'pause just before a limit'], ['steady', 'spread usage evenly (24/7)']])),
         row('Spending cap: ', money('day'), ' a day, ', money('month'), ' a month'),
         el('p', 'hint', 'For engines paid by the token: other providers, and Claude on an API key (empty = no cap). The pacer treats it like your plan’s limits, slowing down and then pausing just before it (24/7 spreads it over the day and the month), and nothing more is spent past it. Only those agents are held; anyone on your Claude plan or on this computer carries on.'),
+        row(warmOn, 'Keep idle agents’ caches warm: ', warmNumber('minutes', 5, 58), ' minutes after their last step, for up to ', warmNumber('hours', 1, 72), ' hours idle'),
+        el('p', 'hint', 'Claude Code only. Their conversation is cached at Anthropic for an hour; after that, their next step writes it all again at twice the input price. With this on, an idle agent’s last step is sent again for a single token just before the hour runs out, which only reads the cache (a twentieth to a tenth of the input price, by model) and starts the hour over. Nothing is added to their conversation. It pays off when idle agents usually get something to do within a day; it stops on its own after the hours set, near your plan’s limits, over the spending cap, or if the cache turns out to have gone. Agents are asked for the 1-hour cache, whose writes cost 2x instead of 1.25x on an API key. Takes effect for each agent the next time their Claude Code starts.'),
       );
     };
     renderPace();

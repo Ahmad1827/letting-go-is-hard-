@@ -194,6 +194,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onClose: 'ask',
   ...PACE_DEFAULTS,
   spendCap: { day: 0, month: 0 },
+  keepWarm: { on: false, minutes: 55, hours: 12 },
 };
 
 export const engineIn = (s: Settings, id: string) => s.engines.find((e) => e.id === id) ?? s.engines[0];

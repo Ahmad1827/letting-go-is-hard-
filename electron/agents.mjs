@@ -263,9 +263,10 @@ function slim(m) {
 
 /**
  * `gateway` runs engines set up for another provider (electron/gateway); its
- * calls are priced there and reported with `spentBy`.
+ * calls are priced there and reported with `spentBy`. `warm` is the relay that
+ * keeps idle agents' caches warm when that's on (electron/warm.mjs).
  */
-export function setupAgents(ipcMain, getWindow, gateway) {
+export function setupAgents(ipcMain, getWindow, gateway, warm) {
   const emit = (id, msg) => getWindow()?.webContents.send('agent:msg', id, msg);
 
   /**
@@ -356,11 +357,22 @@ export function setupAgents(ipcMain, getWindow, gateway) {
     if (response === 0) void signIn(eng);
   }
 
+  /**
+   * An agent's Claude Code goes through the keep-warm relay: it's on, it's
+   * Claude Code on Anthropic (another provider's caches work their own way,
+   * and Codex, Antigravity and Gemini CLI aren't Claude Code), and it's an
+   * agent's own run, not a sign-in or a look at its skills. Their cache is
+   * asked to last the hour, since a 5-minute one can't be kept warm.
+   */
+  function warmed(eng, agent) {
+    return !!(warm && agent && !eng.provider && !eng.runner && settings().keepWarm?.on);
+  }
+
   /** How to run an engine (for `agent`, whose calls a provider's are put down to), and where to look when asking it about itself. */
   function launchOf(eng, agent) {
     const cmd = resolveCommand(eng.command);
     const root = settings().projectsRoot;
-    const via = eng.provider ? gateway.envFor(eng, agent) : {};
+    const via = eng.provider ? gateway.envFor(eng, agent) : warmed(eng, agent) ? { ...warm.envFor(eng, agent), ENABLE_PROMPT_CACHING_1H: '1' } : {};
     // another account: each harness keeps its login in a home of its own (Antigravity is told with --gemini-dir)
     const home = accountHome(eng);
     const own = !home ? {} : eng.runner === 'codex' ? { CODEX_HOME: home } : eng.runner === 'gemini' ? { GEMINI_CLI_HOME: home } : eng.runner ? {} : { CLAUDE_CONFIG_DIR: home };
@@ -573,6 +585,7 @@ export function setupAgents(ipcMain, getWindow, gateway) {
   }
 
   function stop(id) {
+    warm?.forget(id);
     for (const r of Object.values(runners)) r.stop(id);
     const e = procs.get(id);
     if (!e) return;
@@ -690,6 +703,8 @@ export function setupAgents(ipcMain, getWindow, gateway) {
       for (const r of Object.values(runners)) r.stopAll();
     },
     launchOf,
+    /** Their Claude Code is running (the keep-warm relay lets go of anyone whose isn't). */
+    alive: (id) => procs.has(id),
     /** Sign the engine's harness in from Settings; resolves when it's done. */
     signIn: async (eng) => {
       await signIn(eng);

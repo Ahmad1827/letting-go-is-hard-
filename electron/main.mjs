@@ -14,6 +14,7 @@ import { startAtLogin } from './login.mjs';
 import { startRemote } from './remote.mjs';
 import { cliStatus, connectTool, installCli, refreshCli, toolsStatus } from './terminal.mjs';
 import { createGateway } from './gateway/server.mjs';
+import { createWarm, priceRefresh } from './warm.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
 import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
 import { askCodex } from './runners/codex.mjs';
@@ -273,7 +274,25 @@ const gateway = createGateway({
     },
   },
 });
-const agents = setupAgents(ipcMain, () => win, gateway);
+/**
+ * Keeping idle agents' caches warm, when that's on (electron/warm.mjs). A
+ * refresh on an API key goes on the spending count, under its own name, so
+ * what keeping warm costs can be told apart from the work.
+ */
+const warm = createWarm({
+  hooks: {
+    engine: (id) => settings().engines.find((e) => e.id === id),
+    options: () => settings().keepWarm,
+    alive: (agent) => agents.alive(agent),
+    blocked: (eng) => (eng && poolOf(eng) === 'metered' ? overCap(settings().spendCap) : null),
+    refreshed: ({ engine: id, model, usage }) => {
+      const eng = settings().engines.find((e) => e.id === id);
+      if (eng && poolOf(eng) === 'metered') addSpend(id, `${model} (keep warm)`, priceRefresh(model, usage));
+    },
+    dropped: ({ agent, why }) => console.log(`[keep warm] stopped for ${agent}: ${why}`),
+  },
+});
+const agents = setupAgents(ipcMain, () => win, gateway, warm);
 
 /** The spending as it stands, to the page; at most a few times a second. */
 let spendTimer = null;
@@ -302,6 +321,7 @@ app.on('before-quit', () => {
   agents.stopAll();
   shells.stopAll();
   gateway.stop();
+  warm.stop();
   flushSpend();
 });
 
@@ -320,6 +340,7 @@ app.on('second-instance', (_e, argv) => {
 app.whenReady().then(async () => {
   await loadSettings();
   await gateway.start();
+  await warm.start();
   // agents' screenshots, taken by the app itself
   startScreen();
   // where Blender and co. are, so agents can open them themselves

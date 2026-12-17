@@ -62,6 +62,12 @@ const DEFAULTS = {
   pacer: 'guard',
   /** Most to spend on engines paid by the token, in USD a day and a month (0 = no limit). */
   spendCap: { day: 0, month: 0 },
+  /**
+   * Keep idle agents' prompt caches from running out: off by default (see electron/warm.mjs).
+   * `minutes`: how long after their last call the cache is refreshed (Anthropic's 1-hour cache runs
+   * out at 60); `hours`: how long someone can sit idle before it stops.
+   */
+  keepWarm: { on: false, minutes: 55, hours: 12 },
 };
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');

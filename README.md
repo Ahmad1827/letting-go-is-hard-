@@ -86,6 +86,22 @@ holds the agents it applies to: the plan's windows hold the people on your plan,
 the people on engines paid by the token, and a model on this computer is never held. The usage
 panel shows today's and this month's spending against the cap, and what it went on by model.
 
+**Keeping idle agents' caches warm** (*Pace & usage*, off by default) is for agents on Claude Code.
+Their conversation is cached at Anthropic for an hour; an agent idle for longer comes back to a
+cold cache, and their next step writes the whole conversation again at twice the input price.
+With this on, their Claude Code runs through a relay on this computer that passes everything to
+Anthropic untouched (with their own login) and keeps their last step. 55 minutes after it (you
+pick, up to 58), the relay sends that step again, word for word, for a single token: that only
+reads the cache, at a twentieth to a tenth of the input price by model, and the hour starts over.
+Nothing is added to their conversation. Every refresh costs about 1/20 to 1/80 of writing the
+cache again, so it pays off when idle agents usually get something to do within a day. It stops by
+itself after the hours you set (12 to begin with), when their Claude Code stops, near your plan's
+limits, over the spending cap, when Anthropic turns a refresh down, or when a refresh finds the
+cache already gone. Agents are asked for the 1-hour cache (on an API key its writes cost 2x
+instead of 1.25x), and refreshes on an API key go on the spending count as *(keep warm)*. It
+starts for each agent the next time their Claude Code starts. `lgih warm on|off` (and `/warm`)
+turn it on or off from the terminal, with `--minutes` and `--hours`.
+
 **Matching the model and effort to the job**: every pitch says whether the job is small, medium
 or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
 effort; if it turns out bigger, the agent says so and the job starts again on their usual model.
@@ -502,6 +518,8 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `electron/gateway/`: the gateway that runs Claude Code on other providers: `anthropic.mjs` (the Messages API side), `responses.mjs`, `gemini.mjs` and `chat.mjs` (one per provider API), `providers.mjs` (presets, model lists, prices), `memory.mjs` (reasoning and signatures kept between steps), `server.mjs`.
 - `electron/keys.mjs`: providers' API keys, encrypted.
 - `electron/spend.mjs`: money spent on engines paid by the token, and the spending cap.
+- `electron/warm.mjs`: the relay that keeps idle agents' Claude caches warm, when that's on.
+- `scripts/warm-check.mjs`: runs the real Claude Code through that relay against a stand-in Anthropic, and walks its clock (`node scripts/warm-check.mjs`).
 - `scripts/gateway-check.mjs`: runs the real Claude Code through the gateway against stand-in providers (`node scripts/gateway-check.mjs`).
 - `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `acp.mjs` (the Agent Client Protocol, shared by `antigravity.mjs` and `gemini.mjs`), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices, an engine's own login folder).
 - `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
