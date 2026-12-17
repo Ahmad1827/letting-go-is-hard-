@@ -39,6 +39,8 @@ ${c.bold('People')}
   lgih engines                     the engines they can work on
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
   lgih auto on|off                 approve everything they ask for by themselves (let go)
+  lgih warm on|off [--minutes 55] [--hours 12]
+                                   keep idle agents' Claude caches warm (off by default)
   lgih show                        bring the office window up
   lgih start                       start the office in the background (any command does, if needed)
   lgih quit [--finish]             close it (--finish: approved jobs finish first, in the background)
@@ -215,6 +217,16 @@ export async function run(office, cmd, rest, flags, print = console.log) {
         return out(flags, { pitches: st.pitches }, st.pitches ? 'Pitches are on: what they’d start on waits for your OK. lgih pitches off to stop that.' : 'Pitches are off: they start on things straight away. lgih pitches on to approve first.');
       }
       return out(flags, await call('pitches', { on: rest[0] === 'on' }), `${c.green('✓')} ${rest[0] === 'on' ? 'Pitches are on: what they’d start on waits for your OK.' : 'Pitches are off: they start straight away (anything waiting starts now).'}`);
+    }
+    case 'warm': {
+      const told = ['on', 'off'].includes(rest[0]) || flags.minutes !== undefined || flags.hours !== undefined;
+      const said = (w) => (w.on ? `Keep-warm is on: an idle agent's cache is refreshed ${w.minutes} minutes after their last step, for up to ${w.hours} hours idle (from the next time their Claude Code starts).` : 'Keep-warm is off: an idle agent\'s cache runs out after the hour.');
+      if (!told) {
+        const st = await call('status');
+        return out(flags, { keepWarm: st.keepWarm }, `${said(st.keepWarm)}\n${c.dim(st.keepWarm.on ? 'lgih warm off to stop.' : 'lgih warm on to keep it.')}`);
+      }
+      const r = await call('warm', { on: rest[0] === 'on' ? true : rest[0] === 'off' ? false : undefined, minutes: flags.minutes, hours: flags.hours });
+      return out(flags, r, `${c.green('✓')} ${said(r.keepWarm)}`);
     }
     case 'auto':
       return out(flags, await call('autoapprove', { on: rest[0] !== 'off' }), `${c.green('✓')} ${rest[0] === 'off' ? 'What they ask for is yours to approve.' : 'They approve what they ask for by themselves.'}`);
