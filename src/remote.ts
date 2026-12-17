@@ -119,6 +119,7 @@ function status() {
     shipped: shipped ?? 0,
     autoApprove,
     pitches: settings?.pitches === true,
+    keepWarm: settings?.keepWarm ?? { on: false, minutes: 55, hours: 12 },
     pacer: pace ? { mode: pace.mode, pools: Object.fromEntries((pools as Paced[]).map((p) => [p, readingOf(p)])) } : null,
     projectsRoot: settings?.projectsRoot ?? null,
   };
@@ -305,6 +306,15 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     const on = !!p.on;
     bus.emit('settings:save', { ...settings, pitches: on });
     return { pitches: on };
+  },
+  /** Keeping idle agents' caches warm (off by default), and optionally when and for how long. */
+  warm(p) {
+    if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
+    const was = settings.keepWarm ?? { on: false, minutes: 55, hours: 12 };
+    const num = (v: unknown, min: number, max: number, dflt: number) => (v === undefined || v === null || v === '' ? dflt : Math.min(max, Math.max(min, Math.round(Number(v) || dflt))));
+    const keepWarm = { on: p.on === undefined ? was.on : !!p.on, minutes: num(p.minutes, 5, 58, was.minutes), hours: num(p.hours, 1, 72, was.hours) };
+    bus.emit('settings:save', { ...settings, keepWarm });
+    return { keepWarm };
   },
   autoapprove(p) {
     bus.emit('autoapprove', !!p.on);
