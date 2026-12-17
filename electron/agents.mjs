@@ -253,7 +253,8 @@ function slim(m) {
     return { kind: 'permission', requestId: m.request_id, tool: m.request.tool_name, input: m.request.input, description: m.request.description ?? '' };
   if (m.type === 'result') {
     const u = m.usage ?? {};
-    const tokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+    // what was really used: not what every step read back from the cache (see turnTally)
+    const tokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0);
     // cost is cumulative for the session, tokens are for this turn only
     // flagged as an error, or the bare error as the whole reply (it can come back as a "successful" turn)
     const said = m.result ?? '';
