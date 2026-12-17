@@ -464,7 +464,7 @@ function initUsage() {
       const total = el('tr', 'total');
       total.append(el('td', undefined, 'Total'), el('td', undefined, tokens(t)), el('td', undefined, dollars(c)));
       table.append(total);
-      parts.push(table, el('p', 'hint', 'On your Claude plan the cost is what those tokens would cost on the API: the plan covers them, and the windows above are what count. On engines paid by the token it’s what was billed.'));
+      parts.push(table, el('p', 'hint', 'Tokens are what was really used: new input and what they wrote. Each step also reads the whole conversation back from the cache, which isn’t counted here, since it costs a small fraction (and the plan’s limits hardly count it). On your Claude plan the cost is what those tokens would cost on the API: the plan covers them, and the windows above are what count. On engines paid by the token it’s what was billed.'));
     } else parts.push(el('p', 'hint', 'Nobody has used anything yet.'));
     body.replaceChildren(...parts);
   };
