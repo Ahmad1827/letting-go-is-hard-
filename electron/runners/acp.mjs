@@ -320,10 +320,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         e.shown.delete(u.toolCallId);
         break;
       case 'usage_update':
-        if (typeof u.used === 'number') {
-          e.context = u.used;
-          emit(id, { kind: 'usage', tokens: u.used });
-        }
+        // how full the conversation is, not what this turn used: it sizes the conversation, and isn't shown as the turn's tokens
+        if (typeof u.used === 'number') e.context = u.used;
         break;
       default:
         break;
