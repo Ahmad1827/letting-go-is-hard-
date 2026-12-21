@@ -1411,7 +1411,7 @@ export class RealCrew implements Crew {
       m.orders = t.task.trim();
       m.ordersPictures = pictures;
       this.research(t.manager, ORDERS_PROMPT(m.orders, true), pictures);
-    } else this.rest(t.manager, true);
+    } else this.research(t.manager); // no task yet: they wait for one, unless their ideas box is ticked
     this.pushTeams();
   }
 
@@ -1773,7 +1773,8 @@ export class RealCrew implements Crew {
       }
       this.note(agentId, `${OWNER} made ${s.name} the manager of ${team.name}`);
       if (team.workers.length) for (const w of team.workers) if (w !== oldId) this.note(w, `${s.name} now manages ${team.name}`);
-      this.rest(agentId, true);
+      // a new manager with nothing to do waits for a job, unless their ideas box is ticked
+      this.research(agentId);
     } else {
       team.workers.push(agentId);
       this.note(agentId, `Joined ${team.name} as a worker under ${this.nameOf(team.manager)}`);
