@@ -63,6 +63,19 @@ const keyedOrLocal = (e: EngineConfig) => !!e.provider || e.auth === 'key';
 
 /** The email an engine is signed in with; true: signed in, email unknown; null: not signed in. */
 export type Account = string | true | null;
+/** An account said in a few words, after a login's name: ` (you@…)`, ` (signed in)`, ` (not signed in)`. */
+export const accountText = (a: Account | undefined) => (typeof a === 'string' ? ` (${a})` : a === true ? ' (signed in)' : a === null ? ' (not signed in)' : '');
+
+/**
+ * The account behind each of an engine's two logins: the one on this computer,
+ * and its own (another account), whichever it uses now. Asked once for both.
+ */
+export async function loginAccounts(eng: EngineConfig): Promise<{ here: Account | undefined; own: Account | undefined }> {
+  const here = { ...eng, id: `${eng.id}#here`, ownLogin: undefined };
+  const own = { ...eng, ownLogin: true };
+  const got = await accountsOf([here, own]);
+  return { here: got[here.id], own: got[own.id] };
+}
 /** The email each engine is signed in with, by id, as the app reads it (electron/accounts.mjs); {} outside the app. */
 export async function accountsOf(engines: EngineConfig[]): Promise<Record<string, Account>> {
   const b = (window as { office?: { engines?: { accounts?(e: EngineConfig[]): Promise<Record<string, Account>> } } }).office?.engines;

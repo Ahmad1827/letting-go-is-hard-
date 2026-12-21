@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, engineIn } from './agents/crew';
 import { knobsFor, paceOf, PLANS, STYLES, type Plan, type Style } from './agents/pace';
 import type { EngineConfig, ModelPrice, ProviderConfig, Settings } from './agents/types';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './ui/pixels';
-import { accountsOf, applyTiers, cancelSignIn, engineLine, HARNESSES, QUICK, quickAdd, type Account, type Listed, type QuickRunner } from './ui/quickadd';
+import { accountsOf, accountText, applyTiers, cancelSignIn, engineLine, loginAccounts, HARNESSES, QUICK, quickAdd, type Account, type Listed, type QuickRunner } from './ui/quickadd';
 
 /** Something the terminal can't do, said the way it shows it. */
 export class Said extends Error {}
@@ -247,8 +247,10 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
   if (!e.provider) rows.push({ kind: 'text', key: 'command', label: 'Command', value: e.command, hint: harness ? `Install with: ${harness.install}` : undefined });
   if (harness) rows.push({ kind: 'choice', key: 'auth', label: 'Runs on', value: e.auth ?? 'plan', options: [['plan', harness.plan], ['key', harness.key]] });
   if (onPlan(e) && !builtIn) {
-    const here = harness ? `the ${harness.name} login on this computer` : 'the Claude login on this computer (or CLAUDE_CONFIG_DIR below)';
-    rows.push({ kind: 'choice', key: 'ownLogin', label: 'Login', value: !!e.ownLogin, options: [[false, here], [true, 'its own login: another account']], hint: e.ownLogin ? 'Kept by the app for this engine only: sign in with the other account. Paced on its own.' : undefined });
+    // each login with the account behind it, so switching shows who it switches to
+    const who = await loginAccounts(e);
+    const here = `${harness ? `the ${harness.name} login on this computer` : 'the Claude login on this computer'}${accountText(who.here)}${harness ? '' : ' (or CLAUDE_CONFIG_DIR below)'}`;
+    rows.push({ kind: 'choice', key: 'ownLogin', label: 'Login', value: !!e.ownLogin, options: [[false, here], [true, `its own login: another account${accountText(who.own)}`]], hint: e.ownLogin ? 'Kept by the app for this engine only: sign in with the other account. Paced on its own.' : undefined });
   }
   if (onPlan(e)) rows.push({ kind: 'action', key: 'signin', label: e.ownLogin ? 'Sign in (with the other account)' : 'Sign in', confirm: `Enter again opens the ${harness?.name ?? 'Claude'} sign-in page in your browser${e.ownLogin ? ': sign in there with the other account' : ''}.`, hint: harness?.signIn ?? 'Claude Code’s own login: your browser opens a Claude page.' });
   if (onPlan(e) && e.runner === 'codex')
