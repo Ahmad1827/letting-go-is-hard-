@@ -355,6 +355,8 @@ function initSettings() {
           const k = known.get(id) ?? eng.models.find((m) => m.id === id);
           models.push({ id, label: k?.label ?? id, ...(k?.price ? { price: k.price } : {}), ...(k?.maxOut ? { maxOut: k.maxOut } : {}) });
         }
+        // Codex's and Antigravity's other models stay pickable per person and per seat (a provider keeps to the ones picked)
+        if (eng.runner) models.push(...eng.models.filter((m) => m.id && !ids.includes(m.id)));
         eng.models = models;
         // every listed model's price: a harness may pick a model by itself (Gemini's "auto"), and that's still counted
         const prices = Object.fromEntries([...known.values()].filter((m) => m.price).map((m) => [m.id, m.price!]));
@@ -435,8 +437,27 @@ function initSettings() {
       return box;
     };
 
+    /** Engines whose details are open, kept open as the list is drawn again. */
+    const openEngines = new Set<string>();
+    /** An engine in a line: its name, what it runs on and how many models; the details a click away. */
+    const engineLine = (eng: EngineConfig) => {
+      const on = eng.provider ? (eng.provider.local ? 'this computer' : `${eng.provider.name}, an API key`)
+        : eng.runner ? (eng.auth === 'key' ? 'an API key' : eng.runner === 'codex' ? 'your ChatGPT plan' : 'your Google account')
+        : eng.env?.CLAUDE_CONFIG_DIR || eng.ownLogin ? 'another Claude account' : 'your Claude plan';
+      const n = eng.models.filter((m) => m.id).length;
+      return `${eng.name} · ${on}${n ? ` · ${n} model${n === 1 ? '' : 's'}` : ''}`;
+    };
     const renderEngines = () => {
-      engineBox.replaceChildren(...draft.engines.map((eng, i) => (eng.provider || eng.runner ? providerEngine(eng, i) : claudeEngine(eng, i))));
+      engineBox.replaceChildren(
+        ...draft.engines.map((eng, i) => {
+          const card = eng.provider || eng.runner ? providerEngine(eng, i) : claudeEngine(eng, i);
+          const d = el('details', 'engine-line');
+          d.open = openEngines.has(eng.id);
+          d.ontoggle = () => (d.open ? openEngines.add(eng.id) : openEngines.delete(eng.id));
+          d.append(el('summary', undefined, engineLine(eng)), card);
+          return d;
+        }),
+      );
     };
     // what's known about saved keys, and the presets, come from the app
     void office()
@@ -481,6 +502,74 @@ function initSettings() {
     };
     const addRow = el('div', 'buttons');
     addRow.append(kind, add);
+    // the long way, for an API key, another account or another provider: out of the way until wanted
+    const moreEngines = el('details', 'more-engines');
+    moreEngines.append(el('summary', undefined, 'Other engines: an API key, another account, OpenRouter, a model on this computer…'), addRow);
+
+    /**
+     * GPT or Gemini in one click: the harness already installed and signed in on
+     * this computer, on its plan, with every model it offers. Kept at once (no
+     * Save needed); clicking again brings its list of models up to date.
+     */
+    const quickStatus = el('p', 'hint');
+    const quick = (runner: 'codex' | 'antigravity', label: string) => {
+      const b = el('button', 'quick-add', `+ ${label}`);
+      b.type = 'button';
+      b.onclick = () => void quickAdd(runner, label, b);
+      return b;
+    };
+    const quickAdd = async (runner: 'codex' | 'antigravity', label: string, button: HTMLButtonElement) => {
+      const h = HARNESSES[runner];
+      const bridge = office()?.engines;
+      if (!bridge) return void (quickStatus.textContent = 'Only in the desktop app.');
+      // already here (on its plan): its models are brought up to date
+      const had = draft.engines.find((e) => e.runner === runner && (e.auth ?? 'plan') === 'plan' && !e.ownLogin);
+      const eng: EngineConfig = had ?? { id: `${runner}-${Date.now().toString(36)}`, name: h.name, command: h.command, env: {}, runner, auth: 'plan', models: [{ id: '', label: 'Main model' }], tiers: { main: '' } };
+      button.disabled = true;
+      quickStatus.className = 'hint';
+      quickStatus.replaceChildren(`Asking ${h.name} on this computer for its models…`);
+      const r = await bridge.models(eng);
+      button.disabled = false;
+      if (r.error || !r.models?.length) {
+        const why = r.error ?? 'it listed no models';
+        quickStatus.className = 'hint error';
+        if (/ENOENT|not found|installed/i.test(why)) {
+          quickStatus.replaceChildren(`${h.name} isn't installed on this computer. Install it (${h.install}), then click again.`);
+        } else if (/sign|auth|log ?in|credential/i.test(why)) {
+          const signIn = el('button', undefined, `Sign in to ${h.name}`);
+          signIn.type = 'button';
+          signIn.onclick = async () => {
+            quickStatus.className = 'hint';
+            quickStatus.replaceChildren('Your browser opens a sign-in page: approve it there…');
+            const s = await bridge.signIn(eng);
+            if (s.ok) return void quickAdd(runner, label, button);
+            quickStatus.className = 'hint error';
+            quickStatus.replaceChildren("Signing in didn't finish. Click again to retry.");
+          };
+          quickStatus.replaceChildren(`${h.name} isn't signed in. `, signIn);
+        } else quickStatus.replaceChildren(`${h.name} didn't answer: ${why}`);
+        return;
+      }
+      // every model it offers, to pick per person or per seat; '' keeps its own default
+      const models = r.models.map((m) => ({ id: m.id, label: m.label || m.id }));
+      eng.models = [{ id: '', label: `${h.name}'s default` }, ...models];
+      eng.tiers = { main: eng.tiers?.main ?? '' };
+      listed.set(eng.id, r.models);
+      if (!had) draft.engines.push(eng);
+      // kept now, whatever else is still being changed in this window
+      const saved = structuredClone(settings);
+      const at = saved.engines.findIndex((e) => e.id === eng.id);
+      if (at >= 0) saved.engines[at] = structuredClone(eng);
+      else saved.engines.push(structuredClone(eng));
+      bus.emit('settings:save', saved);
+      renderEngines();
+      renderDefaults();
+      const names = models.slice(0, 4).map((m) => m.label).join(', ');
+      quickStatus.className = 'hint ok';
+      quickStatus.replaceChildren(`✓ ${label} ${had ? 'is up to date' : 'is added'}: ${names}${models.length > 4 ? ` and ${models.length - 4} more` : ''}. Pick it for anyone (their model), or per seat in a new team (F5 in lgih).`);
+    };
+    const quickRow = el('div', 'buttons');
+    quickRow.append(quick('codex', 'GPT (Codex)'), quick('antigravity', 'Gemini (Antigravity)'));
 
     // defaults for new hires
     const defEngine = el('select');
@@ -746,8 +835,11 @@ function initSettings() {
       root,
       el('h4', undefined, 'AI engines'),
       el('p', 'hint', 'An engine is where agents work and on whose models: Claude Code on your Claude plan, Codex on a ChatGPT plan, Antigravity on a Google account (each on the login on this computer, or another account with a login of its own), or Claude Code on another provider’s models (OpenRouter, DeepSeek, a model on this computer) through a gateway inside the app. Agents on different engines work in the same teams. Each account’s usage is paced on its own. Keys are kept encrypted by the app and never given to the agents.'),
+      el('p', 'hint', 'Add GPT or Gemini in one click, with the ChatGPT or Google plan already signed in on this computer:'),
+      quickRow,
+      quickStatus,
       engineBox,
-      addRow,
+      moreEngines,
       el('h4', undefined, 'New hires use'),
       rowOf(defEngine, defModel),
       el('h4', undefined, 'Approvals'),
