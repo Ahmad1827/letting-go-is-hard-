@@ -343,7 +343,9 @@ A harness that's signed out, or a key that's turned down, holds only the agents 
 
 **More than one account:** an engine on a plan can use the login on this computer or a *login of
 its own* (Settings → the engine → *Login*; in the terminal, F6 → *+ Add* ‹another … account›),
-which the app keeps for that engine alone: sign in there with the other account. Each account is its own pool, so a second Claude, ChatGPT or Google
+which the app keeps for that engine alone: sign in there with the other account. Each engine shows
+the email it's signed in with (in Settings, F6 and `lgih engines`), or *not signed in*, so you
+always see which account an agent works on. Each account is its own pool, so a second Claude, ChatGPT or Google
 account has its own section in the usage panel and is paced on its own, holding only the people
 on it. (A Claude Code engine can also be pointed at a Claude Code folder with `CLAUDE_CONFIG_DIR`.)
 Use accounts that are yours: the providers' terms are for one person per subscription and don't
@@ -583,6 +585,7 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `scripts/talk-check.mjs`: the office's MCP server the way a harness uses it (`--claude`: with the real Claude Code).
 - `scripts/briefs-check.mjs`, `scripts/models-check.mjs`: what a changed brief sends; whether the model that answered is the one picked (`node scripts/...`).
 - `scripts/resume-check.mjs`: the resume command for every kind of engine (`npx electron scripts/resume-check.mjs`).
+- `scripts/accounts-check.mjs`: the email each engine is signed in with, read from each harness's login files (`npx electron scripts/accounts-check.mjs`).
 - `scripts/agents-check.mjs`: two real agents (Haiku) in a throwaway office: one asks the other, both on exactly the model picked, each with a resume command, and the tokens next to plain `claude -p` conversations (`npm run build`, then `node scripts/agents-check.mjs`).
 - `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
 - `electron/terminal.mjs`: puts lgih on the PATH (with how to start the app) and adds its MCP server to your own agents.

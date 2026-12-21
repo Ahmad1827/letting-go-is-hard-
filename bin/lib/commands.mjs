@@ -258,7 +258,7 @@ export async function run(office, cmd, rest, flags, print = console.log) {
         return out(flags, r, `${c.green('✓')} ${r.engine} ${r.added ? 'is added' : 'is up to date'}: ${r.models.join(', ')}`);
       }
       const list = await call('engines');
-      return out(flags, list, list.map((e) => `${c.bold(e.name)}${e.default ? c.green(' (new hires)') : ''} ${c.dim(`${e.harness} · id ${e.id}${e.models.length ? ` · ${e.models.join(', ')}` : ''}`)}`).join('\n'));
+      return out(flags, list, list.map((e) => `${c.bold(e.name)}${e.default ? c.green(' (new hires)') : ''}${e.account ? ` ${c.cyan(e.account)}` : ''} ${c.dim(`${e.harness} · id ${e.id}${e.models.length ? ` · ${e.models.join(', ')}` : ''}`)}`).join('\n'));
     }
     case 'model':
       return out(flags, await call('model', { agent: need(rest[0], 'who'), model: need(rest[1], 'which model') }), `${c.green('✓')} Switched.`);

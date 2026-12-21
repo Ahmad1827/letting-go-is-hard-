@@ -6,7 +6,7 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
-import { QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import { accountsOf, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
 import { actOn, pageOf, Said as DeskSaid, setOn } from './settingsdesk';
 import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
@@ -359,8 +359,11 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     bus.emit('autoapprove', !!p.on);
     return { autoApprove: !!p.on };
   },
-  engines() {
+  async engines() {
+    const who = await accountsOf(settings?.engines ?? []);
     return (settings?.engines ?? []).map((e) => ({
+      /** The email it's signed in with (null: not signed in, or on a key). */
+      account: who[e.id] ?? null,
       id: e.id,
       name: e.name,
       harness: harnessName(e),

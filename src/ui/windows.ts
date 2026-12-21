@@ -7,7 +7,7 @@ import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
 import { briefForm, handoffBridge } from './paste';
-import { applyTiers, engineLine, HARNESSES, quickAdd as addOnPlan, quickSignIn } from './quickadd';
+import { accountsOf, applyTiers, engineLine, HARNESSES, quickAdd as addOnPlan, quickSignIn } from './quickadd';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -123,6 +123,7 @@ function initSettings() {
         signed.textContent = 'Your browser opens: approve it there...';
         const r = await b.signIn(eng);
         signed.textContent = r?.ok ? 'Signed in. Test checks it works.' : `Signing in didn't finish${r?.error ? `: ${r.error}` : ''}. Click again to retry.`;
+        if (r?.ok) readEmails();
       };
       const row = el('div', 'buttons');
       row.append(signIn, signed);
@@ -394,11 +395,19 @@ function initSettings() {
           const d = el('details', 'engine-line');
           d.open = openEngines.has(eng.id);
           d.ontoggle = () => (d.open ? openEngines.add(eng.id) : openEngines.delete(eng.id));
-          d.append(el('summary', undefined, engineLine(eng)), card);
+          d.append(el('summary', undefined, engineLine(eng, emails[eng.id])), card);
           return d;
         }),
       );
     };
+    /** The email each engine is signed in with, read when the window opens and again after a sign-in. */
+    let emails: Record<string, string | null> = {};
+    const readEmails = () =>
+      void accountsOf(draft.engines).then((got) => {
+        emails = got;
+        if (engineBox.isConnected) renderEngines();
+      });
+    readEmails();
     // what's known about saved keys, and the presets, come from the app
     void office()
       ?.engines?.keyInfo(draft.engines.map((e) => e.id))
@@ -489,6 +498,7 @@ function initSettings() {
       else draft.engines.push(eng);
       renderEngines();
       renderDefaults();
+      readEmails();
       const models = eng.models.filter((m) => m.id);
       const names = models.slice(0, 4).map((m) => m.label).join(', ');
       quickStatus.className = 'hint ok';
