@@ -5,8 +5,7 @@
 // on stdout. Permission prompts come back as control requests, which the
 // office answers (approve/deny) instead of a terminal.
 import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, promises as fs, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -22,6 +21,7 @@ import { createCodexRunner } from './runners/codex.mjs';
 import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
 import { accountHome } from './runners/shared.mjs';
 import { resumeCommand } from './resume.mjs';
+import { createBriefs } from './briefs.mjs';
 import { ASK_MAX_S, SERVER as OFFICE, startTalk } from './talk.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
@@ -36,38 +36,8 @@ const LEAN_OFF = ['Agent', 'Task', 'WebSearch', 'WebFetch', 'Skill'];
 /** Left out when the pace says no subagents: each one is a whole new conversation. */
 const SUBAGENTS = ['Agent', 'Task'];
 
-/**
- * The standing instructions each conversation was given, by session id (a hash).
- * Claude Code keeps a conversation's first system prompt for good, even when a
- * resume passes a new one, so changed instructions have to go in as a message.
- */
-const briefsFile = () => path.join(app.getPath('userData'), 'briefs.json');
-let briefs = null;
-const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16);
-function briefOf(session) {
-  if (!briefs) {
-    try {
-      briefs = JSON.parse(readFileSync(briefsFile(), 'utf8'));
-    } catch {
-      briefs = {};
-    }
-  }
-  return briefs[session];
-}
-function rememberBrief(session, hash) {
-  briefOf(session);
-  if (briefs[session] === hash) return;
-  delete briefs[session];
-  briefs[session] = hash;
-  // the newest few hundred are plenty
-  const keys = Object.keys(briefs);
-  for (const k of keys.slice(0, Math.max(0, keys.length - 400))) delete briefs[k];
-  try {
-    writeFileSync(briefsFile(), JSON.stringify(briefs));
-  } catch {
-    // only means the instructions are sent again next time
-  }
-}
+/** The standing instructions each conversation is working to (electron/briefs.mjs). */
+const briefs = createBriefs(() => app.getPath('userData'));
 /** A message with a note in front of it, for plain text and for text with pictures. */
 const prefixed = (note, content) => (typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: note }, ...content]);
 /** Approved work happens in git worktrees here, so a project's own checkout is never touched. */
@@ -458,9 +428,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     },
     signedOut: (eng) => void signedOut(eng),
     poolOf: (eng) => poolOf(eng),
-    hashOf,
-    briefOf,
-    rememberBrief,
+    briefs,
   };
   const runners = {
     codex: createCodexRunner({ emit, hooks: runnerHooks }),
@@ -514,10 +482,9 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     // every skill is theirs; the ones picked for them are named as their go-to ones
     // lean (looking around for an idea): no MCP servers, subagents, skills or web, so a pitch stays cheap
     const brief = lean ? system : [system, skills?.length ? skillPrompt(skills) : '', pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
-    const hash = hashOf(brief);
-    // a picked-up conversation still has the instructions it started with: hand over the new ones if they changed
-    const stale = resume && briefOf(resume) !== hash;
-    send(id, stale ? prefixed(`(Your standing instructions have changed. Where they differ from what you were told before, follow these:\n\n${brief})`, prompt) : prompt);
+    // a picked-up conversation still has the instructions it started with: hand over what changed, if anything
+    const changed = resume ? briefs.changes(resume, brief) : '';
+    send(id, changed ? prefixed(changed, prompt) : prompt);
     // lean, or the pace leaves them out: none of the owner's MCP servers (their instructions and tools go with every step)
     if (lean || noMcp) args.push('--strict-mcp-config');
     args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
@@ -549,7 +516,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
       } catch {
         return;
       }
-      if (m.type === 'system' && m.subtype === 'init' && m.session_id) rememberBrief(m.session_id, hash);
+      if (m.type === 'system' && m.subtype === 'init' && m.session_id) briefs.remember(m.session_id, brief);
       if (tally.see(m)) tallyTimer ??= setTimeout(sendTally, USAGE_MS);
       const context = tally.context();
       // the turn's real total comes with the result; the running count starts over

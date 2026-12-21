@@ -78,7 +78,7 @@ const CLIENT = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: f
  *   commandOf?(u) / otherTool?(u): its tool calls as the office names them
  * }
  * emit(id, msg): to the office. hooks: key(engineId), spend(engineId, model, usd), signedOut(engine),
- * hashOf(text), briefOf(session) / rememberBrief(session, hash): which standing instructions a conversation already has.
+ * briefs: which standing instructions a conversation already has (electron/briefs.mjs).
  */
 export function createAcpRunner(flavor, { emit, hooks }) {
   const procs = new Map();
@@ -179,11 +179,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       }
       if (flavor.instructions === 'brief') {
         // no way to add to its system prompt: the office's instructions go in front of the first message
-        const hash = hooks.hashOf(cfg.system);
-        if (hooks.briefOf(e.session) !== hash) {
-          e.brief = cfg.resume ? `(Your standing instructions have changed. Where they differ from what you were told before, follow these:\n\n${cfg.system})` : `Your standing instructions for this whole conversation:\n\n${cfg.system}`;
-          hooks.rememberBrief(e.session, hash);
-        }
+        e.brief = cfg.resume ? hooks.briefs.changes(e.session, cfg.system) : `Your standing instructions for this whole conversation:\n\n${cfg.system}`;
+        hooks.briefs.remember(e.session, cfg.system);
       }
       await e.conn.call('session/set_mode', { sessionId: e.session, modeId: flavor.modes[cfg.mode] ?? 'default' }, 30_000).catch(() => {});
       if (e.model) await e.conn.call('session/set_model', { sessionId: e.session, modelId: e.model }, 30_000).catch((x) => emit(id, { kind: 'note', text: `${flavor.harness} didn't take the model ${e.model}: ${x.message}` }));

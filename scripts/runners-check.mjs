@@ -83,14 +83,12 @@ const emit = (id, msg) => {
   if (msg.kind === 'permission') setTimeout(() => runner.answer(id, msg.requestId, true, msg.input), 50);
 };
 const spent = [];
-const briefs = new Map();
+const { createBriefs } = await import('../electron/briefs.mjs');
 const hooks = {
   key: () => 'test-key',
   spend: (engine, model, usd) => spent.push({ engine, model, usd }),
   signedOut: () => {},
-  hashOf: (t) => String(t.length),
-  briefOf: (s) => briefs.get(s),
-  rememberBrief: (s, h) => briefs.set(s, h),
+  briefs: createBriefs(() => tmp),
 };
 const waitFor = async (id, pred, ms = 90_000) => {
   const t0 = Date.now();
