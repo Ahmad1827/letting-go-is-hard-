@@ -7,7 +7,7 @@ import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
 import { briefForm, handoffBridge } from './paste';
-import { accountsOf, applyTiers, cancelSignIn, engineLine, HARNESSES, onSignInLine, quickAdd as addOnPlan, quickSignIn, type Account } from './quickadd';
+import { accountsOf, accountText, applyTiers, cancelSignIn, engineLine, loginAccounts, HARNESSES, onSignInLine, quickAdd as addOnPlan, quickSignIn, type Account } from './quickadd';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -115,6 +115,12 @@ function initSettings() {
     const loginChoice = (eng: EngineConfig, what: { here: string; own: string; signIn: string }) => {
       const parts: HTMLElement[] = [];
       const radios = el('div', 'radios');
+      // each login with the account behind it, filled in once it's read
+      const whoIs: Record<'here' | 'own', HTMLElement> = { here: el('span', 'hint'), own: el('span', 'hint') };
+      void loginAccounts(eng).then((who) => {
+        whoIs.here.textContent = accountText(who.here);
+        whoIs.own.textContent = accountText(who.own);
+      });
       for (const [own, label] of [[false, what.here], [true, what.own]] as const) {
         const l = el('label', 'check');
         const r = el('input');
@@ -125,7 +131,7 @@ function initSettings() {
           eng.ownLogin = own || undefined;
           renderEngines();
         };
-        l.append(r, label);
+        l.append(r, label, whoIs[own ? 'own' : 'here']);
         radios.append(l);
       }
       parts.push(el('label', undefined, 'Login'), radios);
