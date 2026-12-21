@@ -68,7 +68,8 @@ const nameOf = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
 /** One agent as a line of the status: what they're doing, on what, for whom. */
 function summary(a: AgentView) {
-  const team = a.team ? teams.find((t) => t.id === a.team) : undefined;
+  // the office names the team an agent is on (its id from older callers)
+  const team = a.team ? teams.find((t) => t.name === a.team || t.id === a.team) : undefined;
   const eng = settings?.engines.find((e) => e.id === a.status.engine);
   return {
     id: a.id,
