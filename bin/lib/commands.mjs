@@ -4,7 +4,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { Said } from './client.mjs';
-import { c, needsYou, pitchText, statusTable, termLine, who } from './render.mjs';
+import { c, needsYou, pitchText, resumeLines, statusTable, termLine, who } from './render.mjs';
 import { follow } from './watch.mjs';
 import { lastWords, startWait } from './wait.mjs';
 
@@ -35,6 +35,8 @@ ${c.bold('Decide')}
 
 ${c.bold('People')}
   lgih hold|reopen|stop|fire <agent>
+  lgih resume [<agent>]            the command that picks their conversation up in a terminal
+                                   (everyone's, without a name)
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
@@ -161,7 +163,15 @@ export async function run(office, cmd, rest, flags, print = console.log) {
     case 'stop': {
       const r = await call(cmd, { agent: need(rest[0], 'who') });
       const said = { fire: 'has gone home for good', hold: 'is on hold', reopen: 'is back at work', stop: 'stopped what they were doing' }[cmd];
-      return out(flags, r, `${c.green('✓')} ${who(r.name)} ${said}.`);
+      const resume = r.resume?.command ? `\n${resumeLines([{ name: r.name, ...r.resume }])}` : '';
+      return out(flags, r, `${c.green('✓')} ${who(r.name)} ${said}.${resume}`);
+    }
+    case 'resume': {
+      const list = await call('resume', rest[0] ? { agent: rest[0] } : {});
+      const s = rest[0] ? await call('status') : null;
+      const busy = s?.agents.find((a) => a.id === list[0]?.agent && a.phase === 'work');
+      const warn = busy ? `\n${c.yellow(`${busy.name} is still working: lgih hold ${busy.name} first, so you and the office don't both write to that conversation.`)}` : '';
+      return out(flags, list, list.length ? `${resumeLines(list)}${warn}` : c.dim('Nobody has a conversation yet.'));
     }
     case 'approve':
     case 'deny': {

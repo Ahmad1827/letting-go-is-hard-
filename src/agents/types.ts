@@ -68,6 +68,8 @@ export interface Idea {
   size?: 'small' | 'medium' | 'large';
   /** The git branch the work will happen on. */
   branch: string;
+  /** What they said along with the pitch: what they found looking into it, so the work doesn't find it all again. */
+  found?: string;
   /** Set when a team manager pitches for the whole team. */
   team?: string;
   /** The owner's own words, when the work is what they asked for rather than the agent's idea. */
@@ -284,6 +286,14 @@ export interface AgentStatus {
   frugal?: boolean;
   /** The idea they're waiting to pitch, shown in their terminal to answer there. */
   pitch?: Idea | null;
+  /** Their conversation, to pick up in a terminal (see electron/resume.mjs). */
+  session?: { id: string; cwd: string } | null;
+  /** The model they last ran on ('' for the engine's own default). */
+  ranOn?: string;
+  /** The model that last answered, as the provider said it. */
+  answeredBy?: string;
+  /** A model that answered instead of the one picked for them. */
+  wrongModel?: string;
 }
 
 /** One line of an agent's terminal, shown the way Claude Code shows it. */

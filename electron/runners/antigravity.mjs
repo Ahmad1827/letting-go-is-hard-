@@ -17,7 +17,7 @@ import { rpc } from './rpc.mjs';
 import { spawn } from 'node:child_process';
 
 /** Its .gemini folder when not the one on this computer: a key's, or another account's. */
-const geminiDir = (eng) => (eng.auth === 'key' ? keyHome(eng) : accountHome(eng) ? path.join(accountHome(eng), '.gemini') : '');
+export const geminiDir = (eng) => (eng.auth === 'key' ? keyHome(eng) : accountHome(eng) ? path.join(accountHome(eng), '.gemini') : '');
 
 /** A key's own Antigravity home (its .gemini folder), in the app's data. */
 function keyHome(eng) {

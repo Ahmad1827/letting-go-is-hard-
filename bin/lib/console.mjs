@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
 import { folderHere, pickFree, parse, run, words } from './commands.mjs';
-import { c, needsYou, who } from './render.mjs';
+import { c, modelText, needsYou, resumeLines, who } from './render.mjs';
 import { peoplePanel, skillsPanel } from './panels.mjs';
 import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
@@ -34,6 +34,7 @@ ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
   /hire [--engine e] [--model m]   /hold /reopen /stop /fire <agent>   /team (or /teams) ...   /engines   /auto on|off
+  /resume [agent]   the command that picks their conversation up in a terminal
   /pitches on|off   on: what they'd start on waits for your OK; off (the default): they start straight away
   /warm on|off [--minutes 55] [--hours 12]   keep idle agents' Claude caches warm (off by default)
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
@@ -43,7 +44,7 @@ const ALIAS = { teams: 'team' };
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
 const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
-const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'warm', 'show', 'tell'];
+const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'warm', 'show', 'tell', 'resume'];
 
 export async function startConsole(office) {
   let target = null;
@@ -390,8 +391,10 @@ export async function startConsole(office) {
   });
   await new Promise((resolve) => rl.on('close', resolve));
   screen.end();
+  // the way a harness says it when you leave: how to pick each conversation up yourself
+  const resumes = await office.call('resume', {}).catch(() => []);
   // (Ctrl+D leaves the cursor after the prompt)
-  console.log(`\n${c.dim('Bye. The office carries on.')}`);
+  console.log(`\n${resumes.length ? `${resumeLines(resumes)}\n` : ''}${c.dim('Bye. The office carries on.')}`);
   office.close();
   process.exit(0);
 }
@@ -409,7 +412,10 @@ function peopleLines(s, engines) {
   const modelName = (a) => engines.find((e) => e.id === a.engineId)?.labels?.[a.model] || a.model;
   const out = [];
   if (!s.agents.length) out.push(c.dim('Nobody works here yet: F2 (or /hire) brings someone in.'));
-  for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${modelName(a)}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
+  for (const a of s.agents) {
+    const model = modelText(a, modelName(a));
+    out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${model ? ' · ' : ''}`)}${a.wrongModel ? model : c.dim(model)}${c.dim(a.team ? ` · ${a.team}` : '')}`);
+  }
   out.push(...needsYou(s));
   return out.join('\n');
 }

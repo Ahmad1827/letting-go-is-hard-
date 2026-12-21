@@ -19,7 +19,7 @@ import { rpc } from './rpc.mjs';
 const googleLogin = (eng) => path.join(accountHome(eng) || process.env.GEMINI_CLI_HOME || os.homedir(), '.gemini', 'oauth_creds.json');
 
 /** A key's own Gemini CLI home, in the app's data. */
-function keyHome(eng) {
+export function keyHome(eng) {
   const dir = path.join(app.getPath('userData'), 'gemini-key', eng.id.replace(/[^\w.-]/g, '_'));
   mkdirSync(dir, { recursive: true });
   return dir;

@@ -172,6 +172,7 @@ export interface Crew {
 /** Claude Code's models, for the built-in engine. */
 export const CLAUDE_MODELS = [
   { id: '', label: 'Claude Code default' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-opus-5', label: 'Opus 5' },

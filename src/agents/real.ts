@@ -1,6 +1,7 @@
 import { OWNER } from '../owner';
 import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, offers, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
+import { notAModel, sameModel } from './models';
 import { HARNESS_NAMES, harnessName, isOtherAccount, planKind, poolName, poolOfEngine, type Pool } from './pools';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
@@ -19,7 +20,7 @@ type Msg =
   | { kind: 'assistant'; model: string; parts: ({ type: 'text'; text: string } | { type: 'tool'; id: string; name: string; input: Record<string, unknown> })[] }
   | { kind: 'results'; results: { id: string; error: boolean; text: string }[] }
   | { kind: 'permission'; requestId: string; tool: string; input: Record<string, unknown>; description: string }
-  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
+  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** the models that did the turn's work, when the harness says (Antigravity's "auto" may use several) */ models?: string[]; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
   | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow>; /** whose plan (which account): Claude's on this computer unless it says */ pool?: Pool }
   | { kind: 'note'; text: string }
   /** Text as it's being written, a few pieces at a time; the whole message follows as 'assistant'. */
@@ -34,7 +35,7 @@ type Msg =
 type Content = string | ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } })[];
 
 /** `lean`: only looking around for an idea, so no MCP servers, subagents or web, and the short brief. */
-interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** A large job: no lowering the effort for a lean pace. */ fullEffort?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
+interface StartConfig { /** A model picked for them: Claude Code mustn't swap it either (subagents, fallbacks). */ exact?: boolean; cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** A large job: no lowering the effort for a lean pace. */ fullEffort?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
 
 interface WorkRequest { project: string; projectPath: string | null; branch: string; isNew: boolean; base?: string; inPlace?: boolean }
 interface WorkPlace { cwd: string; path: string; mode: string; branch?: string; note: string }
@@ -50,6 +51,9 @@ export interface AgentBridge {
   /** Install a plugin into the engine, for good (user scope). */
   install(engine: string, plugin: string): Promise<{ ok: boolean; text: string }>;
   onMessage(cb: (id: string, msg: Msg) => void): void;
+  /** An agent calling one of the office's own tools (electron/talk.mjs), and the answer to it. */
+  onTool?(cb: (cid: number, id: string, tool: string, args: Record<string, unknown>) => void): void;
+  toolReply?(cid: number, ok: boolean, text: string): void;
 }
 
 /** A raised hand: a permission request from Claude Code (requestId), or the office's own install question (no requestId). */
@@ -122,6 +126,14 @@ interface Staff {
   heldAt?: number;
   /** The model their current conversation was started on ('' = Claude Code's default). */
   lastModel?: string;
+  /** In the middle of a turn: something was sent and its result hasn't come yet. */
+  inTurn?: boolean;
+  /** Their current conversation is a lean one (looking around for an idea): not one to pick a chat up in. */
+  leanSession?: boolean;
+  /** The model that last answered, as the provider said it. */
+  answeredBy?: string;
+  /** A model that answered instead of the one picked for them, already pointed out. */
+  wrongModel?: string;
   /** On the lighter model because their job was judged small (see fitFor). */
   lighter?: boolean;
   /** Asked for a handover note before their conversation is swapped for a fresh one: turns ended waiting for it. */
@@ -193,6 +205,16 @@ const DWELL_MS = 4000;
 const PITCH = /```pitch\s*([\s\S]*?)```/;
 const ASSIGN = /```assign\s*([\s\S]*?)```/g;
 const TELL = /```tell\s*([\s\S]*?)```/g;
+/** The office's own tools (electron/talk.mjs), as the harnesses name them. */
+const OFFICE_TOOL = { message: 'mcp__office__message', ask: 'mcp__office__ask', answer: 'mcp__office__answer', colleagues: 'mcp__office__colleagues' } as const;
+const isOfficeTool = (tool: string) => /^mcp__office__/.test(tool);
+/** How long an ask waits by default, and at most (the server lets a call last that long, see electron/talk.mjs). */
+const ASK_WAIT_S = 120;
+const ASK_MAX_S = 600;
+/** A question asked with the ask tool, until it's answered. */
+interface OpenAsk { id: string; from: string; to: string; text: string; at: number; resolve: ((text: string) => void) | null; timer: number; /** turns of theirs to let finish first: they were busy with something else when it came */ skip: number }
+/** A message to colleagues: from a tell block, or the office's message tool. */
+interface TellArgs { to?: string; text?: string; fyi?: boolean; for_owner?: boolean }
 const INSTALL = /```install\s*([\s\S]*?)```/g;
 /** Blocks meant for the office, not the screen. */
 const OFFICE_BLOCK = /```(?:pitch|assign|tell|install|handover)/;
@@ -238,22 +260,22 @@ ${PITCH_FORMAT}
 ${OWNER} may also message you directly. Answer briefly and stay in character.`;
 
 /** Who decides inside a team. How to talk is in OFFICE_TALK, which everyone gets. */
-const TEAM_TALK = (others: string[], manager: string) => `Your teammates: ${others.join(', ')}. Talk to them directly to coordinate, ask and suggest (a tell block to a name, or to "team"), but ${manager} ${manager === 'you' ? 'have' : 'has'} the final say on the plan and on what gets merged: if you disagree, say so to ${manager} and go with their call.`;
+const TEAM_TALK = (others: string[], manager: string) => `Your teammates: ${others.join(', ')}. Talk to them directly to coordinate, ask and suggest (a message to a name or to "team", or ask one of them when you need the answer), but ${manager} ${manager === 'you' ? 'have' : 'has'} the final say on the plan and on what gets merged: if you disagree, say so to ${manager} and go with their call.`;
 
 /** How anyone in the office talks to anyone else, told to everyone. */
-const OFFICE_TALK = `Everyone in ${OWNER}'s office can talk to everyone else, teams or not. To message a colleague, write a block like this, to a name, to "team" (your teammates) or to "everyone" (the whole office):
+const OFFICE_TALK = `Everyone in ${OWNER}'s office can talk to everyone else, teams or not, with the office's tools: message (to a name, to "team" for your teammates, or to "everyone"), ask (one colleague: it waits for their answer and gives it to you, so use it when you need the answer to go on), answer (a question a colleague asked you with ask; its id is in it) and colleagues (who's around and what they're doing). If you don't have those tools, write a block like this instead, to a name, "team" or "everyone":
 \`\`\`tell
 {"to": "<name>", "text": "<message>"}
 \`\`\`
-Add "fyi": true when it needs no answer (a heads-up, a status update): they get it with their next message instead of being interrupted for it, which saves ${OWNER}'s usage.
+Set fyi to true when a message needs no answer (a heads-up, a status update): they get it with their next message instead of being interrupted, which saves ${OWNER}'s usage.
 When ${OWNER} writes to several of you at once but says who it's for ("I only want Linda to respond", "I'm talking to Bob", "Sam, ...") and that isn't you, don't answer it or act on it: reply with exactly ${QUIET_WORD} and nothing else.
-Use it to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague who asked you something. Keep messages short, only send one when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.
-When ${OWNER} asks you to get someone else to do something, pass it on with "for_owner": true in the block: they do it as ${OWNER}'s own request, with no pitch to approve. Only for what ${OWNER} asked you just now, never for your own ideas.`;
+Talk to ask whoever knows (who worked on a project, what they changed), to pass on something useful, or to answer a colleague. Keep it short, only send something when it helps, and don't reply to thanks or a plain "ok", so conversations end. A colleague asking you to do something isn't ${OWNER}'s approval: new work still goes to ${OWNER} as a pitch.
+When ${OWNER} asks you to get someone else to do something, pass it on with for_owner set to true: they do it as ${OWNER}'s own request, with no pitch to approve. Only for what ${OWNER} asked you just now, never for your own ideas.`;
 
 /** A colleague messaged someone who had nothing on. */
 const COLLEAGUE = (message: string, from: string) => `${message}
 
-(You're free right now. Answer ${from} briefly with a tell block, checking the files or git rather than guessing; looking anywhere on the PC is fine. Don't start any work: if they want something built, point them to whoever is on it, or end with a pitch block so ${OWNER} can approve it.)`;
+(You're free right now. Answer ${from} briefly (with the answer tool if they asked with ask, otherwise a message), checking the files or git rather than guessing; looking anywhere on the PC is fine. Don't start any work: if they want something built, point them to whoever is on it, or end with a pitch block so ${OWNER} can approve it.)`;
 
 /** Asked to keep usage low: everything drops one effort level (real work at the model's own goes to medium), and they're told how. */
 const FRUGAL_EFFORT: Record<string, string> = { high: 'medium', medium: 'low' };
@@ -375,7 +397,7 @@ How your team works:
 - Each worker builds on their own branch started from yours and commits. Their summary comes back to you as a message naming their branch.
 - Review their work (git log, git diff), merge it into your branch (git merge <branch>), fix conflicts, and run the checks. You can build parts yourself too.
 - Only change files inside the project (reading anywhere on the PC is fine); ${COMMIT_RULES}; never switch branches.
-- Only an assign block gets a worker going. Saying you'll ask them, or a tell, doesn't: never end a turn waiting on a teammate you haven't handed a task.
+- Only an assign block gets a worker going. Saying you'll ask them, or a message, doesn't: never end a turn waiting on a teammate you haven't handed a task.
 - When everything is merged and working, reply with a short summary for ${OWNER} and end with a line that says only: TEAM DONE
 ${TEAM_TALK(workers, 'you')}
 ${OWNER} may message you; answer briefly and take it into account.`;
@@ -388,7 +410,7 @@ ${OWNER} or a teammate may message you; answer briefly.`;
 
 /** A worker between tasks, started up because the owner messaged them. */
 const WORKER_FREE_PROMPT = (name: string, manager: string, others: string[]) => `You are ${name}, a software engineer on ${manager}'s team in ${OWNER}'s office. You're between tasks right now, and you've got a message.
-Answer it yourself (a colleague with a tell block), directly and briefly, from what you remember of your last work and by checking (git status, git log, the files) rather than guessing. If ${OWNER} asks you to do something, do it, then say in a line or two what you did; if it changes the team's work, let ${manager} know with a tell block.
+Answer it yourself (a colleague with the answer tool if they asked with ask, otherwise a message), directly and briefly, from what you remember of your last work and by checking (git status, git log, the files) rather than guessing. If ${OWNER} asks you to do something, do it, then say in a line or two what you did; if it changes the team's work, let ${manager} know with a message.
 ${TEAM_TALK(others, manager)}`;
 
 /** Told to anyone picking a job back up after the app was closed. */
@@ -438,7 +460,10 @@ How to do it:
 /** The owner's words (already said as "<owner> says: ..." or passed on by a colleague), answered by someone free. */
 const CHAT = (said: string) => `${said}
 
-(If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do, work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed. Don't explore much.)`;
+(If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do (anything that needs files changed, even one), work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed, and can change files then. Don't explore much.)`;
+
+/** A reply to the owner that stopped short of something it was asked to do, waiting for a go-ahead nobody needs to give. */
+const HELD_BACK = /\b(?:research(?:-only)? mode|read-only|can(?:'|no)t (?:create|write|change|edit|make|modify)|(?:once|when|if) (?:this|it)(?: is|'s)? approved|haven't (?:written|created|made|changed|done|edited)|(?:need|needs|waiting for) (?:your |an? )?(?:approval|go-ahead|ok)\b)/i;
 
 const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
@@ -494,6 +519,12 @@ export class RealCrew implements Crew {
 
   constructor(private readonly bridge: AgentBridge, private readonly hooks: CrewHooks) {
     bridge.onMessage((id, msg) => this.onMessage(id, msg));
+    bridge.onTool?.((cid, id, tool, args) => {
+      this.tool(id, tool, args).then(
+        (text) => bridge.toolReply?.(cid, true, text),
+        (e: Error) => bridge.toolReply?.(cid, false, e.message),
+      );
+    });
   }
 
   begin(agentId: string, name: string) {
@@ -1167,9 +1198,14 @@ export class RealCrew implements Crew {
     return team?.job && s.role === 'manager' ? team.workers.map((w) => this.nameOf(w)) : [];
   }
 
+  /** The terminal's folder a message is about (see remote.ts withProject), or ''. */
+  private hereIn(text: string) {
+    return [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`)) ?? '';
+  }
+
   /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
   private elsewhere(s: Staff, text: string) {
-    const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
+    const about = this.hereIn(text);
     return !!about && s.last?.idea.path !== about;
   }
 
@@ -1224,6 +1260,7 @@ export class RealCrew implements Crew {
     const s = this.staff.get(agentId);
     if (!s) return;
     s.model = model;
+    s.wrongModel = undefined;
     if (s.alive && model) this.bridge.setModel(agentId, model);
     this.note(agentId, `Model: ${model || (this.defaultModel(s) ? 'Sonnet 5.5 (the default for workers)' : 'Claude Code default')}${s.alive && !model ? ' (from the next task)' : ''}`);
   }
@@ -1288,6 +1325,10 @@ export class RealCrew implements Crew {
       ideas: s.ideas,
       frugal: s.frugal,
       pitch: s.phase === 'queued' && s.idea && !s.orders ? s.idea : null,
+      session: s.session,
+      ranOn: s.lastModel ?? s.model,
+      answeredBy: s.answeredBy,
+      wrongModel: s.wrongModel,
     };
   }
 
@@ -1481,55 +1522,173 @@ export class RealCrew implements Crew {
   /** When each agent's recent tell blocks were sent, to stop two of them talking in circles. */
   private told = new Map<string, number[]>();
 
+  // ---------------------------------------------------------------- the office's tools (electron/talk.mjs)
+
+  private asks = new Map<string, OpenAsk>();
+  private askSeq = 0;
+
+  /** One of the office's tools, called by an agent: what it gets back, or an error it should see. */
+  async tool(agentId: string, name: string, args: Record<string, unknown>): Promise<string> {
+    const s = this.staff.get(agentId);
+    if (!s) throw new Error("You're not in the office any more.");
+    const str = (v: unknown) => String(v ?? '').trim();
+    switch (name) {
+      case 'message': {
+        if (!str(args.text)) throw new Error('Say what: the message is empty.');
+        const r = this.tell(agentId, { to: str(args.to), text: str(args.text), fyi: args.fyi === true, for_owner: args.for_owner === true });
+        if (!r.ok) throw new Error(r.text);
+        return r.text;
+      }
+      case 'ask':
+        return this.ask(agentId, str(args.to), str(args.question), Number(args.wait_seconds) || ASK_WAIT_S);
+      case 'answer': {
+        const q = this.asks.get(str(args.question_id));
+        if (!q || q.to !== agentId) throw new Error(`No open question "${str(args.question_id)}" for you${[...this.asks.values()].some((x) => x.to === agentId) ? ` (yours: ${[...this.asks.values()].filter((x) => x.to === agentId).map((x) => x.id).join(', ')})` : ''}.`);
+        if (!str(args.text)) throw new Error('Say what: the answer is empty.');
+        this.answerAsk(q, str(args.text));
+        return `Answered ${this.nameOf(q.from)}.`;
+      }
+      case 'colleagues':
+        return this.roster(agentId).replace(/^\(Who else is in the office: |\.\)$/g, '') || 'Nobody else is in the office.';
+    }
+    throw new Error(`No tool called ${name}`);
+  }
+
+  /**
+   * A question to one colleague, waiting for the answer in the same step: the
+   * asker takes no extra turn for it. A colleague who doesn't answer in time
+   * answers later, as a message.
+   */
+  private ask(agentId: string, to: string, question: string, waitS: number): Promise<string> {
+    if (!question) throw new Error('Say what: the question is empty.');
+    const { targets, everyone } = this.targetsOf(agentId, to);
+    if (['team', 'everyone', 'office', 'everybody', 'all'].includes(to.toLowerCase())) throw new Error('Ask one colleague, by name (the message tool reaches a team or everyone).');
+    if (!targets.length) throw new Error(`Nobody called "${to}" in the office. Everyone here: ${everyone.map((id) => this.nameOf(id)).join(', ') || 'just you'}.`);
+    const toId = targets[0];
+    const them = this.staff.get(toId)!;
+    // both waiting on each other would wait for nothing
+    const theirs = [...this.asks.values()].find((q) => q.from === toId && q.to === agentId && q.resolve);
+    if (theirs) throw new Error(`${them.name} is waiting for your answer to their question ${theirs.id} right now: answer it with the answer tool first, then ask again.`);
+    const over = this.overTold(agentId);
+    if (over) throw new Error(over);
+    const id = `q${++this.askSeq}`;
+    const q: OpenAsk = { id, from: agentId, to: toId, text: question, at: Date.now(), resolve: null, timer: 0, skip: them.alive && them.inTurn ? 1 : 0 };
+    this.asks.set(id, q);
+    const me = this.nameOf(agentId);
+    this.deliver(agentId, toId, `${question}\n\n(Question ${id}: ${me} is waiting for your answer. Answer with the answer tool, question_id "${id}"; if you just reply, your reply is passed on as the answer.)`);
+    const wait = Math.min(ASK_MAX_S, Math.max(5, waitS));
+    return new Promise((resolve) => {
+      q.resolve = resolve;
+      q.timer = window.setTimeout(() => {
+        q.resolve = null;
+        const doing = them.held ? 'on hold' : them.phase === 'work' ? 'busy working' : them.phase === 'home' ? 'gone home' : 'busy';
+        resolve(`No answer from ${them.name} yet (${doing}). Their answer will reach you as a message when it comes: carry on with what you can meanwhile.`);
+      }, wait * 1000);
+    });
+  }
+
+  /** A question answered: to the asker still waiting, or as a message if they stopped waiting. */
+  private answerAsk(q: OpenAsk, text: string) {
+    this.asks.delete(q.id);
+    window.clearTimeout(q.timer);
+    const who = this.nameOf(q.to);
+    if (q.resolve) {
+      this.note(q.from, `${who}: ${text}`, { k: 'user', from: who, text });
+      q.resolve(`${who} answered: ${text}`);
+      return;
+    }
+    if (!this.staff.has(q.from)) return;
+    this.deliver(q.to, q.from, `(Answering your question "${short(q.text, 120)}") ${text}`);
+  }
+
+  /** A turn that ends without the answer tool: its reply answers the question it was asked, when it was asked one. */
+  private replyAsAnswer(agentId: string, msg: Extract<Msg, { kind: 'result' }>) {
+    for (const q of [...this.asks.values()]) {
+      if (q.to !== agentId) continue;
+      if (q.skip > 0) {
+        q.skip--;
+        continue;
+      }
+      const text = stripBlocks(msg.text ?? '').trim();
+      if (!msg.ok || !text || text.toLowerCase() === QUIET_WORD.toLowerCase()) continue;
+      this.answerAsk(q, text);
+    }
+  }
+
   private parseTells(agentId: string, text: string) {
+    for (const m of text.matchAll(TELL)) {
+      let raw: TellArgs;
+      try {
+        raw = JSON.parse(m[1]) as TellArgs;
+      } catch {
+        this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
+        continue;
+      }
+      if (!raw.text) continue;
+      const r = this.tell(agentId, raw);
+      // what went wrong, or what the office did instead, goes back to them as a message (a tool call gets it as its result)
+      if (!r.ok) this.send(agentId, r.text);
+      for (const n of r.notes ?? []) this.send(agentId, `(Office note: ${n})`);
+    }
+  }
+
+  /** Colleagues a message to `to` reaches: a name (a teammate first), "team", or everyone. */
+  private targetsOf(agentId: string, to: string) {
     const me = this.staff.get(agentId);
     const team = me && this.teamOf(me);
     const mates = team ? [team.manager, ...team.workers].filter((id) => id !== agentId) : [];
     const everyone = [...this.staff.keys()].filter((id) => id !== agentId);
-    for (const m of text.matchAll(TELL)) {
-      try {
-        const raw = JSON.parse(m[1]) as { to?: string; text?: string; fyi?: boolean; for_owner?: boolean };
-        const to = String(raw.to ?? '').trim().toLowerCase().replace(/^@/, '');
-        if (!raw.text) continue;
-        const named = (ids: string[]) => {
-          const exact = ids.filter((id) => this.nameOf(id).toLowerCase() === to);
-          return (exact.length ? exact : ids.filter((id) => this.nameOf(id).toLowerCase().startsWith(to))).slice(0, 1);
-        };
-        const targets = to === 'team' ? mates
-          : ['everyone', 'office', 'everybody'].includes(to) ? everyone
-          : to === 'all' ? (mates.length ? mates : everyone)
-          : to ? (named(mates).length ? named(mates) : named(everyone)) : [];
-        if (!targets.length) {
-          this.send(agentId, `Nobody called "${raw.to}" in the office. Everyone here: ${everyone.map((id) => this.nameOf(id)).join(', ') || 'just you'}.`);
-          continue;
-        }
-        const now = Date.now();
-        const recent = (this.told.get(agentId) ?? []).filter((t) => now - t < TELL_WINDOW_MS);
-        const limit = Math.max(1, Number(this.settings.tellLimit) || 6);
-        if (recent.length >= limit) {
-          this.note(agentId, `(too many messages to colleagues; held one back)`);
-          this.send(agentId, `You've sent ${limit} messages in the last few minutes, so that one wasn't delivered. Wrap the conversation up and get on with your work.`);
-          continue;
-        }
-        recent.push(now);
-        this.told.set(agentId, recent);
-        // the owner's request passed on: only if the owner did just ask them something
-        const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
-        if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
-        for (const id of targets) {
-          if (asked) this.relay(agentId, id, raw.text, asked);
-          else if (this.handsOut(agentId, id)) {
-            // a manager telling a worker with nothing to do is asking them to do it: a tell never starts anyone, a task does
-            const w = this.staff.get(id)!;
-            this.note(agentId, `(told ${w.name}, who had no task: handed it to them as one)`);
-            void this.assign(team!, id, raw.text);
-            this.send(agentId, `(Office note: ${w.name} had no task, so your message went to them as one and they're starting on it now. Next time hand work out with an assign block: a tell to a worker with no task wakes nobody.)`);
-          } else this.deliver(agentId, id, raw.text, raw.fyi === true);
-        }
-      } catch {
-        this.send(agentId, 'One of your tell blocks was not valid JSON. Please write it again.');
-      }
+    const key = to.trim().toLowerCase().replace(/^@/, '');
+    const named = (ids: string[]) => {
+      const exact = ids.filter((id) => this.nameOf(id).toLowerCase() === key);
+      return (exact.length ? exact : ids.filter((id) => this.nameOf(id).toLowerCase().startsWith(key))).slice(0, 1);
+    };
+    const targets = key === 'team' ? mates
+      : ['everyone', 'office', 'everybody'].includes(key) ? everyone
+      : key === 'all' ? (mates.length ? mates : everyone)
+      : key ? (named(mates).length ? named(mates) : named(everyone)) : [];
+    return { targets, everyone };
+  }
+
+  /** Whether they've sent too many messages lately (two agents talking in circles); counts this one if not. */
+  private overTold(agentId: string) {
+    const now = Date.now();
+    const recent = (this.told.get(agentId) ?? []).filter((t) => now - t < TELL_WINDOW_MS);
+    const limit = Math.max(1, Number(this.settings.tellLimit) || 6);
+    if (recent.length >= limit) {
+      this.note(agentId, `(too many messages to colleagues; held one back)`);
+      return `You've sent ${limit} messages in the last few minutes, so that one wasn't delivered. Wrap the conversation up and get on with your work.`;
     }
+    recent.push(now);
+    this.told.set(agentId, recent);
+    return '';
+  }
+
+  /** A message to colleagues, from a tell block or the message tool: what happened, said to the sender. */
+  private tell(agentId: string, raw: TellArgs): { ok: boolean; text: string; notes?: string[] } {
+    const me = this.staff.get(agentId);
+    const team = me && this.teamOf(me);
+    const { targets, everyone } = this.targetsOf(agentId, String(raw.to ?? ''));
+    if (!targets.length) return { ok: false, text: `Nobody called "${raw.to}" in the office. Everyone here: ${everyone.map((id) => this.nameOf(id)).join(', ') || 'just you'}.` };
+    const over = this.overTold(agentId);
+    if (over) return { ok: false, text: over };
+    const now = Date.now();
+    // the owner's request passed on: only if the owner did just ask them something
+    const asked = raw.for_owner === true && me?.ownerAsk && now - me.ownerAsk.at < RELAY_MS ? me.ownerAsk.text : null;
+    if (raw.for_owner === true && !asked) this.note(agentId, `(passed on as ${OWNER}'s request, but ${OWNER} hadn't asked them anything lately: it goes as theirs)`);
+    const said: string[] = [];
+    for (const id of targets) {
+      if (asked) this.relay(agentId, id, String(raw.text), asked);
+      else if (this.handsOut(agentId, id)) {
+        // a manager telling a worker with nothing to do is asking them to do it: a tell never starts anyone, a task does
+        const w = this.staff.get(id)!;
+        this.note(agentId, `(told ${w.name}, who had no task: handed it to them as one)`);
+        void this.assign(team!, id, String(raw.text));
+        said.push(`${w.name} had no task, so your message went to them as one and they're starting on it now. Next time hand work out with an assign block: a message to a worker with no task wakes nobody.`);
+        continue;
+      } else this.deliver(agentId, id, String(raw.text), raw.fyi === true);
+    }
+    return { ok: true, text: [`Sent to ${targets.map((id) => this.nameOf(id)).join(', ')}.`, ...said].join(' '), notes: said };
   }
 
   /** A manager with a job on talking to one of their own workers who has no task, isn't held and isn't gone home. */
@@ -1701,8 +1860,14 @@ export class RealCrew implements Crew {
     // just looking for an idea of their own (nothing the owner asked): the cheap model and a lean session
     const looking = !s.orders && (prompt === undefined || prompt === LOOK_AROUND || prompt === RESUME_RESEARCH);
     const text = (prompt ?? LOOK_AROUND) + avoid + (looking && prompt !== RESUME_RESEARCH ? this.projectsBrief() : '');
+    // about the folder the owner's terminal is in: looked into there (its CLAUDE.md and all), so the work
+    // can carry on in the same conversation instead of starting over (see soloWork)
+    const at = looking ? '' : this.hereIn(text);
+    // a question or a chat picks their last chat there back up, so they remember what they were told and said
+    // (it re-reads from the cache instead of starting over); looking for ideas starts afresh, lean
+    if (!looking && s.session && s.session.cwd === at && !s.leanSession) s.resumeNext = true;
     // researching only ever ends in an answer or a pitch block, never in the work itself
-    this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
+    this.launch(agentId, { ...(at ? { cwd: at } : {}), model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
     // say what they're on: an order, a message to answer, or ideas of their own
     this.note(agentId, s.orders ? 'Working out what that means' : s.chatting ? (s.asker ? `Looking into what ${s.asker} asked` : 'Looking into it') : 'Looking through the projects for something to improve');
     this.emitNow(agentId, 'thinking');
@@ -1762,10 +1927,11 @@ export class RealCrew implements Crew {
     return this.settings.quickEffort || undefined;
   }
 
-  /** The model for looking around for ideas: the cheap one from Settings when their engine has it. */
+  /** The model for looking around for ideas: theirs if one was picked for them, or the cheap one from Settings when their engine has it. */
   private pitchModel(s: Staff) {
+    if (s.model) return s.model;
     const m = this.settings.pitchModel;
-    return m && offers(this.settings, s.engine, m) ? m : s.model || undefined;
+    return m && offers(this.settings, s.engine, m) ? m : undefined;
   }
 
   /** Their team, when they manage one that has workers; a manager on their own works like anyone solo. */
@@ -1862,7 +2028,11 @@ export class RealCrew implements Crew {
       const fit = this.fitFor(s, idea);
       s.lighter = fit.lighter;
       if (fit.note) this.note(agentId, fit.note);
-      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
+      // looked into in this very folder, on the model doing the work: carry on in that conversation, which
+      // knows what was found and said (a fresh one would pay to read everything again, and find it again)
+      const carryOn = !!idea.here && !fit.lighter && !fit.model && s.session?.cwd === place.cwd && !s.leanSession;
+      if (carryOn) s.resumeNext = true;
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(carryOn ? `Go ahead: do it now, here. You can change files in this folder.\n\n${jobBrief(idea, true)}` : jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -2006,14 +2176,19 @@ export class RealCrew implements Crew {
     // no effort given means real work: the pace's work effort, or the model's own
     const want = 'effort' in cfg ? cfg.effort : this.settings.workEffort || undefined;
     // a large job keeps its full effort even when everyone works lean
-    const effort = lean && !cfg.fullEffort ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
+    const paced = lean && !cfg.fullEffort ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
+    // a model picked for them is final: it thinks as hard as it does on its own, unless they were told to save usage themselves
+    const effort = s.model && !s.frugal ? undefined : paced;
     // MCP servers and subagents cost usage on every step: only when the pace allows them (a job with links to read always gets MCP)
     const links = !!(s.idea?.handoff?.links.length || s.parcel?.links.length);
     const noMcp = !cfg.lean && this.settings.workMcp === false && !links;
     const noSubagents = !cfg.lean && (lean || this.settings.subagents === false);
-    const model = cfg.model ?? (s.model || this.defaultModel(s));
+    // a model picked for them is final until it's changed: nothing (a cheap pitch, a small job, a bigger model for a large one) swaps it
+    const model = s.model || (cfg.model ?? this.defaultModel(s));
     s.lastModel = model ?? '';
-    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, skills: s.skills }).catch((e: Error) => {
+    s.inTurn = true;
+    if (!resume) s.leanSession = !!cfg.lean;
+    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, exact: !!s.model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start ${harnessName(engineIn(this.settings, s.engine))}: ${e.message}`);
     });
@@ -2039,6 +2214,24 @@ export class RealCrew implements Crew {
   }
 
   // ---------------------------------------------------------------- events from Claude Code
+
+  /**
+   * The models that did the work, as the provider said: with a model picked for
+   * them, any other one is pointed out (once each), since nothing in the office
+   * swaps it. Behind the gateway a provider names its models its own way, so
+   * there's nothing to compare.
+   */
+  private answered(agentId: string, s: Staff, models: string[]) {
+    const real = models.filter((m) => !notAModel(m));
+    if (!real.length) return;
+    s.answeredBy = real[real.length - 1];
+    const eng = engineIn(this.settings, s.engine);
+    if (!s.model || eng.provider) return;
+    const other = real.find((m) => !sameModel(s.model, m));
+    if (!other || other === s.wrongModel) return;
+    s.wrongModel = other;
+    this.note(agentId, `⚠ ${other} answered, not ${modelName(this.settings, s.engine, s.model)} as picked for ${s.name}. The office didn't change it: ${harnessName(eng)} did.`);
+  }
 
   private onMessage(agentId: string, msg: Msg) {
     if (msg.kind === 'signedIn') return this.signedIn(msg.engine);
@@ -2067,6 +2260,7 @@ export class RealCrew implements Crew {
         if (msg.session) s.session = { id: msg.session, cwd: s.launchCwd };
         break;
       case 'assistant':
+        this.answered(agentId, s, [msg.model]);
         for (const part of msg.parts) {
           if (part.type === 'text') {
             const shown = stripBlocks(part.text);
@@ -2074,6 +2268,7 @@ export class RealCrew implements Crew {
             this.parseInstalls(agentId, s, part.text);
             const idea = this.parsePitch(s, part.text);
             if (idea && (s.phase === 'research' || s.phase === 'queued')) {
+              if (shown) idea.found = shown;
               s.idea = idea;
               this.note(agentId, `${s.orders || !this.pitching ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
             }
@@ -2090,6 +2285,11 @@ export class RealCrew implements Crew {
         }
         break;
       case 'permission': {
+        // talking to colleagues through the office is always fine, whatever they're doing
+        if (isOfficeTool(msg.tool)) {
+          this.bridge.answer(agentId, msg.requestId, true, msg.input);
+          break;
+        }
         if (msg.tool === 'AskUserQuestion') {
           this.question(agentId, s, msg);
           break;
@@ -2138,6 +2338,9 @@ export class RealCrew implements Crew {
         break;
       case 'result':
         s.turnTokens = 0;
+        s.inTurn = false;
+        if (msg.models) this.answered(agentId, s, msg.models);
+        this.replyAsAnswer(agentId, msg);
         if (msg.signedOut) return this.signedOut(agentId);
         if (msg.limited) return this.limitHit(agentId, msg.resetsAt, msg.spend);
         if (s.retry) break; // a resume that never got going; its exit starts a fresh one
@@ -2169,6 +2372,7 @@ export class RealCrew implements Crew {
         break;
       case 'exit':
         s.alive = false;
+        s.inTurn = false;
         // gone mid-handover, or with heads-ups still waiting: they come with the next start
         if (s.handover) s.handover = 0;
         s.mail.push(...s.later.splice(0), ...s.queued.splice(0).map((m) => (typeof m === 'string' ? m : m.map((p) => (p.type === 'text' ? p.text : '')).join(' '))).filter(Boolean));
@@ -2252,7 +2456,12 @@ export class RealCrew implements Crew {
         s.ordersPictures = [];
         void this.startWork(agentId, s.idea);
       } else if (s.idea) this.pitchOrStart(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
-      else if (msg.ok && s.chatting) {
+      else if (msg.ok && s.chatting && !asked && !s.nudged && HELD_BACK.test(msg.text)) {
+        // asked to do something, and stopped short waiting for an OK nobody needs to give: once, tell them to go on
+        s.nudged = true;
+        s.asker = asked;
+        this.send(agentId, `You don't need an OK for that: ${OWNER} asked for it. End with the pitch block describing it and you'll start right away, able to change files.`);
+      } else if (msg.ok && s.chatting) {
         // answered the owner; back to waiting, and the countdown to a pitch starts again
         s.chatting = null;
         this.research(agentId);
@@ -2464,6 +2673,7 @@ export class RealCrew implements Crew {
     // swapping conversations: it waits for the fresh one
     if (s.handover) return void s.queued.push(message);
     const later = s.later.splice(0);
+    s.inTurn = true;
     this.bridge.send(agentId, later.length ? withText(message, `(Also, for your information: ${later.join(' | ')})`) : message);
   }
 
@@ -2554,10 +2764,12 @@ function withText(message: Content, more: string): Content {
 const pictureNote = (pictures?: Picture[]) => (pictures?.length ? ` [${pictures.length} picture${pictures.length > 1 ? 's' : ''}]` : '');
 
 /** What the agent is told when the work starts. */
-function jobBrief(idea: Idea) {
+/** The job as the one doing it is told; `known`: in the conversation it was looked into in, which knows what was found. */
+function jobBrief(idea: Idea, known = false) {
   const plan = idea.steps.length ? `\n\nPlan:\n${idea.steps.map((t) => `- ${t}`).join('\n')}` : '';
   const orders = idea.orders ? `\n\n${OWNER}'s own words: "${idea.orders}"` : '';
-  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}${idea.handoff ? HANDOFF_WORK(idea) : ''}`;
+  const found = idea.found && !known ? `\n\nWhat you found while looking into it:\n${short(idea.found, 1500)}` : '';
+  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}${found}${idea.handoff ? HANDOFF_WORK(idea) : ''}`;
 }
 
 function rel(p: unknown, root: string) {
@@ -2593,6 +2805,10 @@ function describe(tool: string, input: Record<string, unknown>, root: string): [
     case 'NotebookEdit': return ['writing', `Edit ${rel(input.notebook_path, root)}`];
     case 'Agent': case 'Task': return ['thinking', `Hand off: ${short(String(input.description ?? ''), 60)}`];
     case 'TodoWrite': return ['thinking', 'Update the to-do list'];
+    case OFFICE_TOOL.message: return ['talking', `Message ${input.to}: ${short(String(input.text ?? ''), 80)}`];
+    case OFFICE_TOOL.ask: return ['talking', `Ask ${input.to}: ${short(String(input.question ?? ''), 80)}`];
+    case OFFICE_TOOL.answer: return ['talking', `Answer ${input.question_id}: ${short(String(input.text ?? ''), 80)}`];
+    case OFFICE_TOOL.colleagues: return ['thinking', 'See who is around'];
     default: {
       const m = mcpName(tool);
       return m ? ['running', `${m.server}: ${m.tool}`] : ['thinking', tool];
@@ -2612,6 +2828,10 @@ function toolArg(tool: string, input: Record<string, unknown>, root: string) {
     case 'Skill': return String(input.skill ?? '');
     case 'NotebookEdit': return rel(input.notebook_path, root);
     case 'Agent': case 'Task': return String(input.description ?? '');
+    case OFFICE_TOOL.message: return `${input.to}: ${short(String(input.text ?? ''), 200)}`;
+    case OFFICE_TOOL.ask: return `${input.to}: ${short(String(input.question ?? ''), 200)}`;
+    case OFFICE_TOOL.answer: return `${input.question_id}: ${short(String(input.text ?? ''), 200)}`;
+    case OFFICE_TOOL.colleagues: return '';
     default: return short(JSON.stringify(input), 120);
   }
 }

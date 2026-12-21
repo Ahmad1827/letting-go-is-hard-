@@ -5,8 +5,7 @@
 // on stdout. Permission prompts come back as control requests, which the
 // office answers (approve/deny) instead of a terminal.
 import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, promises as fs, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -21,6 +20,9 @@ import { keyOf } from './keys.mjs';
 import { createCodexRunner } from './runners/codex.mjs';
 import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
 import { accountHome } from './runners/shared.mjs';
+import { resumeCommand } from './resume.mjs';
+import { createBriefs } from './briefs.mjs';
+import { ASK_MAX_S, SERVER as OFFICE, startTalk } from './talk.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
@@ -34,44 +36,32 @@ const LEAN_OFF = ['Agent', 'Task', 'WebSearch', 'WebFetch', 'Skill'];
 /** Left out when the pace says no subagents: each one is a whole new conversation. */
 const SUBAGENTS = ['Agent', 'Task'];
 
-/**
- * The standing instructions each conversation was given, by session id (a hash).
- * Claude Code keeps a conversation's first system prompt for good, even when a
- * resume passes a new one, so changed instructions have to go in as a message.
- */
-const briefsFile = () => path.join(app.getPath('userData'), 'briefs.json');
-let briefs = null;
-const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16);
-function briefOf(session) {
-  if (!briefs) {
-    try {
-      briefs = JSON.parse(readFileSync(briefsFile(), 'utf8'));
-    } catch {
-      briefs = {};
-    }
-  }
-  return briefs[session];
-}
-function rememberBrief(session, hash) {
-  briefOf(session);
-  if (briefs[session] === hash) return;
-  delete briefs[session];
-  briefs[session] = hash;
-  // the newest few hundred are plenty
-  const keys = Object.keys(briefs);
-  for (const k of keys.slice(0, Math.max(0, keys.length - 400))) delete briefs[k];
-  try {
-    writeFileSync(briefsFile(), JSON.stringify(briefs));
-  } catch {
-    // only means the instructions are sent again next time
-  }
-}
+/** The standing instructions each conversation is working to (electron/briefs.mjs). */
+const briefs = createBriefs(() => app.getPath('userData'));
 /** A message with a note in front of it, for plain text and for text with pictures. */
 const prefixed = (note, content) => (typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: note }, ...content]);
 /** Approved work happens in git worktrees here, so a project's own checkout is never touched. */
 const worktrees = () => path.join(settings().projectsRoot, '.letting-go', 'worktrees');
 
 const procs = new Map();
+
+/**
+ * A model picked for an agent is the one that does the work, all of it: its
+ * subagents run on the conversation's model (whatever a subagent's definition
+ * or Claude asks for), and Claude Code doesn't switch to a model of its own
+ * choosing when the provider turns the model down or a safety check flags a
+ * request. It fails instead, and says so.
+ *
+ * Forcing alone keeps subagents on the conversation's model, so a model changed
+ * mid-conversation carries over to them; only Explore under Fable would go to
+ * Opus, so Fable is named outright.
+ */
+const EXACT = (model) => ({
+  ...(/fable/i.test(model) ? { CLAUDE_CODE_SUBAGENT_MODEL: model } : {}),
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+  CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1',
+  CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1',
+});
 
 /** Of a NUL-separated list of repo paths, the ones Windows can't create. */
 function unwritable(list) {
@@ -278,6 +268,35 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
   const emit = (id, msg) => getWindow()?.webContents.send('agent:msg', id, msg);
 
   /**
+   * The office's own tools for talking to colleagues (electron/talk.mjs): each
+   * call is carried out by the office (src/agents/real.ts) and its answer goes
+   * back to the agent that called.
+   */
+  const calls = new Map();
+  let callSeq = 0;
+  const talk = startTalk((agentId, tool, args) => {
+    const win = getWindow();
+    if (!win) return Promise.reject(new Error('The office is closing.'));
+    const cid = ++callSeq;
+    return new Promise((resolve, reject) => {
+      calls.set(cid, { resolve, reject });
+      win.webContents.send('agent:tool', cid, agentId, tool, args);
+    });
+  });
+  ipcMain.on('agent:tool:reply', (_e, cid, ok, text) => {
+    const c = calls.get(cid);
+    if (!c) return;
+    calls.delete(cid);
+    if (ok) c.resolve(text);
+    else c.reject(new Error(text));
+  });
+  /** An agent's way to the office's tools, for the harness it runs in; null if the server didn't start. */
+  const officeFor = (id) => {
+    const url = talk.urlFor(id);
+    return url ? { name: OFFICE, url } : null;
+  };
+
+  /**
    * Tell the owner once (not once per agent) that Claude Code needs them to sign
    * in again, and offer to do it for them: "Sign in" runs Claude Code's own login,
    * which opens the browser, and once they've approved it there everyone who was
@@ -409,9 +428,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     },
     signedOut: (eng) => void signedOut(eng),
     poolOf: (eng) => poolOf(eng),
-    hashOf,
-    briefOf,
-    rememberBrief,
+    briefs,
   };
   const runners = {
     codex: createCodexRunner({ emit, hooks: runnerHooks }),
@@ -420,7 +437,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
   };
 
   /** (Re)start an agent's session, in Claude Code or the engine's own harness. */
-  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents }) {
+  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents, exact }) {
     const eng = engine(engineId);
     stop(id);
     const over = capped(eng);
@@ -451,9 +468,12 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
       return;
     }
     // Codex, Antigravity or Gemini CLI: their own harness, told the same things (skills are Claude Code's, so they're left out)
+    // the office's own tools go to everyone, lean or not: talking to colleagues is how they work together
+    // (the server is up long before anyone starts: it starts with the app)
+    const office = officeFor(id);
     if (eng.runner) {
       const brief = lean ? system : [system, pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
-      return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents }, eng, launchOf(eng, id));
+      return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents, office }, eng, launchOf(eng, id));
     }
     // messages sent while the skills are being looked up wait here until the process exists
     // cost: what this run has cost so far (Claude Code counts it per run); byModel: Claude Code's own count, to tell what's new
@@ -462,15 +482,17 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     // every skill is theirs; the ones picked for them are named as their go-to ones
     // lean (looking around for an idea): no MCP servers, subagents, skills or web, so a pitch stays cheap
     const brief = lean ? system : [system, skills?.length ? skillPrompt(skills) : '', pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
-    const hash = hashOf(brief);
-    // a picked-up conversation still has the instructions it started with: hand over the new ones if they changed
-    const stale = resume && briefOf(resume) !== hash;
-    send(id, stale ? prefixed(`(Your standing instructions have changed. Where they differ from what you were told before, follow these:\n\n${brief})`, prompt) : prompt);
+    // a picked-up conversation still has the instructions it started with: hand over what changed, if anything
+    const changed = resume ? briefs.changes(resume, brief) : '';
+    send(id, changed ? prefixed(changed, prompt) : prompt);
     // lean, or the pace leaves them out: none of the owner's MCP servers (their instructions and tools go with every step)
     if (lean || noMcp) args.push('--strict-mcp-config');
     args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
+    // the office's tools: never asked about, and an ask may wait minutes for its answer
+    if (office) args.push('--mcp-config', JSON.stringify({ mcpServers: { [office.name]: { type: 'http', url: office.url } } }), '--allowedTools', `mcp__${office.name}`);
     const launch = launchOf(eng, id);
-    const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env: launch.env, windowsHide: true });
+    const env = { ...launch.env, ...(exact && model ? EXACT(model) : {}), ...(office ? { MCP_TOOL_TIMEOUT: String((ASK_MAX_S + 60) * 1000) } : {}) };
+    const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env, windowsHide: true });
     entry.p = p;
     // text pieces are gathered for a moment and sent together; anything else sends them first, so order holds
     let text = '';
@@ -494,7 +516,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
       } catch {
         return;
       }
-      if (m.type === 'system' && m.subtype === 'init' && m.session_id) rememberBrief(m.session_id, hash);
+      if (m.type === 'system' && m.subtype === 'init' && m.session_id) briefs.remember(m.session_id, brief);
       if (tally.see(m)) tallyTimer ??= setTimeout(sendTally, USAGE_MS);
       const context = tally.context();
       // the turn's real total comes with the result; the running count starts over
@@ -673,6 +695,8 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     });
   });
   ipcMain.handle('work:prepare', (_e, req) => prepareWork(req));
+  // how to pick someone's conversation up yourself, in a terminal
+  ipcMain.handle('agent:resume', (_e, engineId, session, model) => resumeCommand(engineId, session, model));
   ipcMain.handle('skills:list', async (_e, engineId) => {
     const eng = engine(engineId);
     // Claude Code's skills and plugins: another harness has its own

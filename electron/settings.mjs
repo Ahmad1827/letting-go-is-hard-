@@ -8,6 +8,7 @@ import path from 'node:path';
 /** Claude Code's models, as offered for the built-in engine. */
 const CLAUDE_MODELS = [
   { id: '', label: 'Claude Code default' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-opus-5', label: 'Opus 5' },
@@ -105,6 +106,8 @@ export async function loadSettings() {
     if (wsl) current.projectsRoot = wsl;
   }
   if (!current.engines.some((e) => e.id === BUILT_IN.id)) current.engines.unshift(BUILT_IN);
+  // Claude Code on Claude (this login or another account): this version's list of models, not the one saved with the settings, so new models come with updates
+  current.engines = current.engines.map((e) => (!e.runner && !e.provider ? { ...e, models: CLAUDE_MODELS } : e));
   return settings();
 }
 

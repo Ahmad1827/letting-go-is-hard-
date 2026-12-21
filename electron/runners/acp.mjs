@@ -23,6 +23,9 @@ function mcpFor(cwd) {
 
 /** A tool call as the office names its tools (the way Claude Code's are shown). */
 export function toolOf(u, flavor) {
+  // an MCP server's tool (Antigravity's call_mcp_tool), named the way Claude Code names it: mcp__office__ask
+  const mcp = u.rawInput ?? u.args;
+  if (mcp?.ServerName && mcp?.ToolName) return { name: `mcp__${mcp.ServerName}__${mcp.ToolName}`, input: mcp.Arguments ?? {} };
   const where = u.locations?.[0]?.path ?? u.content?.find((c) => c.type === 'diff')?.path ?? '';
   const title = String(u.title ?? '');
   switch (u.kind) {
@@ -75,7 +78,7 @@ const CLIENT = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: f
  *   commandOf?(u) / otherTool?(u): its tool calls as the office names them
  * }
  * emit(id, msg): to the office. hooks: key(engineId), spend(engineId, model, usd), signedOut(engine),
- * hashOf(text), briefOf(session) / rememberBrief(session, hash): which standing instructions a conversation already has.
+ * briefs: which standing instructions a conversation already has (electron/briefs.mjs).
  */
 export function createAcpRunner(flavor, { emit, hooks }) {
   const procs = new Map();
@@ -148,7 +151,9 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       await e.conn.call('initialize', CLIENT, 60_000);
       const method = flavor.authMethod(eng);
       if (method) await e.conn.call('authenticate', { methodId: method }, 60_000);
-      const servers = cfg.lean || cfg.noMcp ? [] : mcpFor(cfg.cwd);
+      // the office's own tools (electron/talk.mjs) go to everyone, lean or not
+      const office = cfg.office ? [{ type: 'http', name: cfg.office.name, url: cfg.office.url, headers: [] }] : [];
+      const servers = [...(cfg.lean || cfg.noMcp ? [] : mcpFor(cfg.cwd)), ...office];
       const meta = flavor.instructions === 'meta' ? flavor.meta(cfg.system) : {};
       if (cfg.resume) {
         e.loading = true;
@@ -174,11 +179,8 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       }
       if (flavor.instructions === 'brief') {
         // no way to add to its system prompt: the office's instructions go in front of the first message
-        const hash = hooks.hashOf(cfg.system);
-        if (hooks.briefOf(e.session) !== hash) {
-          e.brief = cfg.resume ? `(Your standing instructions have changed. Where they differ from what you were told before, follow these:\n\n${cfg.system})` : `Your standing instructions for this whole conversation:\n\n${cfg.system}`;
-          hooks.rememberBrief(e.session, hash);
-        }
+        e.brief = cfg.resume ? hooks.briefs.changes(e.session, cfg.system) : `Your standing instructions for this whole conversation:\n\n${cfg.system}`;
+        hooks.briefs.remember(e.session, cfg.system);
       }
       await e.conn.call('session/set_mode', { sessionId: e.session, modeId: flavor.modes[cfg.mode] ?? 'default' }, 30_000).catch(() => {});
       if (e.model) await e.conn.call('session/set_model', { sessionId: e.session, modelId: e.model }, 30_000).catch((x) => emit(id, { kind: 'note', text: `${flavor.harness} didn't take the model ${e.model}: ${x.message}` }));
@@ -248,7 +250,9 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         hooks.spend(e.eng.id, m.model, usd);
       }
     }
-    emit(id, { kind: 'result', ok: r?.stopReason === 'end_turn', text: e.lastText || (r?.stopReason === 'cancelled' ? 'Interrupted' : ''), cost: e.cost, tokens, context: e.context });
+    // the models that really did the work, to check against the one asked for
+    const models = (r?._meta?.quota?.model_usage ?? []).map((m) => m.model).filter(Boolean);
+    emit(id, { kind: 'result', ok: r?.stopReason === 'end_turn', text: e.lastText || (r?.stopReason === 'cancelled' ? 'Interrupted' : ''), cost: e.cost, tokens, context: e.context, ...(models.length ? { models } : {}) });
     quota(id, e);
     next(id, e);
   }
