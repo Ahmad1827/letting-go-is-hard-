@@ -1,6 +1,7 @@
 import { OWNER } from '../owner';
 import { DEFAULT_SETTINGS, engineIn, modelLabel as modelName, offers, teamId, type SpendKind, type AgentUsage, type Crew, type CrewHooks, type CrewSave, type UsageWindow } from './crew';
 import { branchFor } from './ideas';
+import { notAModel, sameModel } from './models';
 import { HARNESS_NAMES, harnessName, isOtherAccount, planKind, poolName, poolOfEngine, type Pool } from './pools';
 import type { AgentActivity, AgentStatus, Ask, Decision, Handoff, Idea, Phase, Picture, ProjectInfo, Question, Role, Settings, Team, TermLine } from './types';
 
@@ -19,7 +20,7 @@ type Msg =
   | { kind: 'assistant'; model: string; parts: ({ type: 'text'; text: string } | { type: 'tool'; id: string; name: string; input: Record<string, unknown> })[] }
   | { kind: 'results'; results: { id: string; error: boolean; text: string }[] }
   | { kind: 'permission'; requestId: string; tool: string; input: Record<string, unknown>; description: string }
-  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
+  | { kind: 'result'; ok: boolean; text: string; cost: number; tokens: number; /** the models that did the turn's work, when the harness says (Antigravity's "auto" may use several) */ models?: string[]; /** how big the conversation is now */ context?: number; /** Claude Code's login ran out */ signedOut?: boolean; /** the plan's usage limit was reached, and when it resets (unix seconds) if Claude Code said */ limited?: boolean; /** it was the spending cap, not the plan */ spend?: boolean; resetsAt?: number }
   | { kind: 'limits'; status?: string; windows: Record<string, UsageWindow>; /** whose plan (which account): Claude's on this computer unless it says */ pool?: Pool }
   | { kind: 'note'; text: string }
   /** Text as it's being written, a few pieces at a time; the whole message follows as 'assistant'. */
@@ -34,7 +35,7 @@ type Msg =
 type Content = string | ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } })[];
 
 /** `lean`: only looking around for an idea, so no MCP servers, subagents or web, and the short brief. */
-interface StartConfig { cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** A large job: no lowering the effort for a lean pace. */ fullEffort?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
+interface StartConfig { /** A model picked for them: Claude Code mustn't swap it either (subagents, fallbacks). */ exact?: boolean; cwd?: string; /** a missing cwd means: start in the projects folder instead (and fresh) */ anywhere?: boolean; model?: string; engine?: string; system: string; prompt: Content; mode: string; resume?: string; skills?: string[]; lean?: boolean; /** Claude Code's --effort; unset keeps the model's own, for real work. */ effort?: string; /** Leave out the owner's MCP servers (Settings → Pace). */ noMcp?: boolean; /** A large job: no lowering the effort for a lean pace. */ fullEffort?: boolean; /** No subagents (Settings → Pace). */ noSubagents?: boolean }
 
 interface WorkRequest { project: string; projectPath: string | null; branch: string; isNew: boolean; base?: string; inPlace?: boolean }
 interface WorkPlace { cwd: string; path: string; mode: string; branch?: string; note: string }
@@ -122,6 +123,10 @@ interface Staff {
   heldAt?: number;
   /** The model their current conversation was started on ('' = Claude Code's default). */
   lastModel?: string;
+  /** The model that last answered, as the provider said it. */
+  answeredBy?: string;
+  /** A model that answered instead of the one picked for them, already pointed out. */
+  wrongModel?: string;
   /** On the lighter model because their job was judged small (see fitFor). */
   lighter?: boolean;
   /** Asked for a handover note before their conversation is swapped for a fresh one: turns ended waiting for it. */
@@ -1224,6 +1229,7 @@ export class RealCrew implements Crew {
     const s = this.staff.get(agentId);
     if (!s) return;
     s.model = model;
+    s.wrongModel = undefined;
     if (s.alive && model) this.bridge.setModel(agentId, model);
     this.note(agentId, `Model: ${model || (this.defaultModel(s) ? 'Sonnet 5.5 (the default for workers)' : 'Claude Code default')}${s.alive && !model ? ' (from the next task)' : ''}`);
   }
@@ -1290,6 +1296,8 @@ export class RealCrew implements Crew {
       pitch: s.phase === 'queued' && s.idea && !s.orders ? s.idea : null,
       session: s.session,
       ranOn: s.lastModel ?? s.model,
+      answeredBy: s.answeredBy,
+      wrongModel: s.wrongModel,
     };
   }
 
@@ -1764,10 +1772,11 @@ export class RealCrew implements Crew {
     return this.settings.quickEffort || undefined;
   }
 
-  /** The model for looking around for ideas: the cheap one from Settings when their engine has it. */
+  /** The model for looking around for ideas: theirs if one was picked for them, or the cheap one from Settings when their engine has it. */
   private pitchModel(s: Staff) {
+    if (s.model) return s.model;
     const m = this.settings.pitchModel;
-    return m && offers(this.settings, s.engine, m) ? m : s.model || undefined;
+    return m && offers(this.settings, s.engine, m) ? m : undefined;
   }
 
   /** Their team, when they manage one that has workers; a manager on their own works like anyone solo. */
@@ -2008,14 +2017,17 @@ export class RealCrew implements Crew {
     // no effort given means real work: the pace's work effort, or the model's own
     const want = 'effort' in cfg ? cfg.effort : this.settings.workEffort || undefined;
     // a large job keeps its full effort even when everyone works lean
-    const effort = lean && !cfg.fullEffort ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
+    const paced = lean && !cfg.fullEffort ? (want ? FRUGAL_EFFORT[want] ?? want : 'medium') : want;
+    // a model picked for them is final: it thinks as hard as it does on its own, unless they were told to save usage themselves
+    const effort = s.model && !s.frugal ? undefined : paced;
     // MCP servers and subagents cost usage on every step: only when the pace allows them (a job with links to read always gets MCP)
     const links = !!(s.idea?.handoff?.links.length || s.parcel?.links.length);
     const noMcp = !cfg.lean && this.settings.workMcp === false && !links;
     const noSubagents = !cfg.lean && (lean || this.settings.subagents === false);
-    const model = cfg.model ?? (s.model || this.defaultModel(s));
+    // a model picked for them is final until it's changed: nothing (a cheap pitch, a small job, a bigger model for a large one) swaps it
+    const model = s.model || (cfg.model ?? this.defaultModel(s));
     s.lastModel = model ?? '';
-    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, skills: s.skills }).catch((e: Error) => {
+    this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, exact: !!s.model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start ${harnessName(engineIn(this.settings, s.engine))}: ${e.message}`);
     });
@@ -2041,6 +2053,24 @@ export class RealCrew implements Crew {
   }
 
   // ---------------------------------------------------------------- events from Claude Code
+
+  /**
+   * The models that did the work, as the provider said: with a model picked for
+   * them, any other one is pointed out (once each), since nothing in the office
+   * swaps it. Behind the gateway a provider names its models its own way, so
+   * there's nothing to compare.
+   */
+  private answered(agentId: string, s: Staff, models: string[]) {
+    const real = models.filter((m) => !notAModel(m));
+    if (!real.length) return;
+    s.answeredBy = real[real.length - 1];
+    const eng = engineIn(this.settings, s.engine);
+    if (!s.model || eng.provider) return;
+    const other = real.find((m) => !sameModel(s.model, m));
+    if (!other || other === s.wrongModel) return;
+    s.wrongModel = other;
+    this.note(agentId, `⚠ ${other} answered, not ${modelName(this.settings, s.engine, s.model)} as picked for ${s.name}. The office didn't change it: ${harnessName(eng)} did.`);
+  }
 
   private onMessage(agentId: string, msg: Msg) {
     if (msg.kind === 'signedIn') return this.signedIn(msg.engine);
@@ -2069,6 +2099,7 @@ export class RealCrew implements Crew {
         if (msg.session) s.session = { id: msg.session, cwd: s.launchCwd };
         break;
       case 'assistant':
+        this.answered(agentId, s, [msg.model]);
         for (const part of msg.parts) {
           if (part.type === 'text') {
             const shown = stripBlocks(part.text);
@@ -2140,6 +2171,7 @@ export class RealCrew implements Crew {
         break;
       case 'result':
         s.turnTokens = 0;
+        if (msg.models) this.answered(agentId, s, msg.models);
         if (msg.signedOut) return this.signedOut(agentId);
         if (msg.limited) return this.limitHit(agentId, msg.resetsAt, msg.spend);
         if (s.retry) break; // a resume that never got going; its exit starts a fresh one

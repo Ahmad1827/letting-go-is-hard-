@@ -248,7 +248,9 @@ export function createAcpRunner(flavor, { emit, hooks }) {
         hooks.spend(e.eng.id, m.model, usd);
       }
     }
-    emit(id, { kind: 'result', ok: r?.stopReason === 'end_turn', text: e.lastText || (r?.stopReason === 'cancelled' ? 'Interrupted' : ''), cost: e.cost, tokens, context: e.context });
+    // the models that really did the work, to check against the one asked for
+    const models = (r?._meta?.quota?.model_usage ?? []).map((m) => m.model).filter(Boolean);
+    emit(id, { kind: 'result', ok: r?.stopReason === 'end_turn', text: e.lastText || (r?.stopReason === 'cancelled' ? 'Interrupted' : ''), cost: e.cost, tokens, context: e.context, ...(models.length ? { models } : {}) });
     quota(id, e);
     next(id, e);
   }

@@ -74,6 +74,24 @@ const worktrees = () => path.join(settings().projectsRoot, '.letting-go', 'workt
 
 const procs = new Map();
 
+/**
+ * A model picked for an agent is the one that does the work, all of it: its
+ * subagents run on the conversation's model (whatever a subagent's definition
+ * or Claude asks for), and Claude Code doesn't switch to a model of its own
+ * choosing when the provider turns the model down or a safety check flags a
+ * request. It fails instead, and says so.
+ *
+ * Forcing alone keeps subagents on the conversation's model, so a model changed
+ * mid-conversation carries over to them; only Explore under Fable would go to
+ * Opus, so Fable is named outright.
+ */
+const EXACT = (model) => ({
+  ...(/fable/i.test(model) ? { CLAUDE_CODE_SUBAGENT_MODEL: model } : {}),
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+  CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1',
+  CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1',
+});
+
 /** Of a NUL-separated list of repo paths, the ones Windows can't create. */
 function unwritable(list) {
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
@@ -421,7 +439,7 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
   };
 
   /** (Re)start an agent's session, in Claude Code or the engine's own harness. */
-  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents }) {
+  async function start(id, { cwd, model, system, prompt, mode, engine: engineId, resume, skills, lean, anywhere, effort, noMcp, noSubagents, exact }) {
     const eng = engine(engineId);
     stop(id);
     const over = capped(eng);
@@ -471,7 +489,8 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     if (lean || noMcp) args.push('--strict-mcp-config');
     args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
     const launch = launchOf(eng, id);
-    const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env: launch.env, windowsHide: true });
+    const env = exact && model ? { ...launch.env, ...EXACT(model) } : launch.env;
+    const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env, windowsHide: true });
     entry.p = p;
     // text pieces are gathered for a moment and sent together; anything else sends them first, so order holds
     let text = '';

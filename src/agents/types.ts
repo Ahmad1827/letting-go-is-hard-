@@ -288,6 +288,10 @@ export interface AgentStatus {
   session?: { id: string; cwd: string } | null;
   /** The model they last ran on ('' for the engine's own default). */
   ranOn?: string;
+  /** The model that last answered, as the provider said it. */
+  answeredBy?: string;
+  /** A model that answered instead of the one picked for them. */
+  wrongModel?: string;
 }
 
 /** One line of an agent's terminal, shown the way Claude Code shows it. */
