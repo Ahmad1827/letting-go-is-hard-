@@ -1,6 +1,6 @@
-// The console's two panels, opened above the status bar and worked with the
-// keyboard: People (who works here, on what engine and model; hire, let go)
-// and Skills (what one of them may use). Each is {height(), lines(width), key()}.
+// The console's panels, opened above the status bar and worked with the
+// keyboard: People (who works here, on what engine and model; hire, let go),
+// Skills (what one of them may use), New team and Settings. Each is {height(), lines(width), key()}.
 import { c, who } from './render.mjs';
 import { fit, pad } from './screen.mjs';
 
@@ -118,7 +118,7 @@ export function peoplePanel(ui) {
           const step = name === 'left' || name === 'h' ? -1 : 1;
           change(sel, { model: options[(now + step + options.length) % options.length] });
         } else if (name === 'e') {
-          if (ui.engines.length < 2) flash = c.dim('There’s one engine: add more in the app’s Settings → Engines.');
+          if (ui.engines.length < 2) flash = c.dim('There’s one engine: F6 Settings adds GPT or Gemini in one key.');
           else {
             const i = ui.engines.indexOf(e);
             change(sel, { engine: ui.engines[(i + 1) % ui.engines.length].id, model: '' });
@@ -352,7 +352,7 @@ export function newTeamPanel(ui, given = '') {
       out.push(...items);
       out.push(`${mark(whoRow())} ${pad(c.dim('Who'), 10)} ${whoRow() === field ? c.bold(`‹ ${freeFirst ? 'free people first, then new hires' : 'all new hires'} ›`) : freeFirst ? 'free people first, then new hires' : 'all new hires'}`);
       out.push(`${mark(makeRow())} ${makeRow() === field ? c.bold(c.green(`[ Make the team of ${seats.length} ]`)) : c.green(`[ Make the team of ${seats.length} ]`)}`);
-      const one = ui.engines.length < 2 ? c.dim(' · one engine: add Codex or Antigravity in the app’s Settings → Engines for GPT or Gemini') : '';
+      const one = ui.engines.length < 2 ? c.dim(' · one engine: F6 Settings adds GPT or Gemini in one key') : '';
       out.push(flash || `${seatAt() >= 0 ? keys(['←→', 'model'], ['e', 'engine'], ['+', 'add seat'], ['x', 'remove'], ['enter', 'make']) : keys(['↑↓', 'field'], ['type', 'name'], ['enter', 'make it'], ['esc', 'cancel'])}${one}`);
       return out.map((l) => fit(l, w));
     },
@@ -378,7 +378,7 @@ export function newTeamPanel(ui, given = '') {
           const options = ['', ...(engineOf(s.engine)?.models ?? [])];
           s.model = options[(Math.max(0, options.indexOf(s.model)) + (k === 'left' ? -1 : 1) + options.length) % options.length];
         } else if (k === 'e') {
-          if (ui.engines.length < 2) flash = c.dim('There’s one engine: add Codex or Antigravity in the app’s Settings → Engines.');
+          if (ui.engines.length < 2) flash = c.dim('There’s one engine: F6 Settings adds GPT or Gemini in one key.');
           else {
             const i = ui.engines.findIndex((e) => e.id === s.engine);
             s.engine = ui.engines[(i + 1) % ui.engines.length].id;
@@ -400,5 +400,199 @@ export function newTeamPanel(ui, given = '') {
       } else if (field === whoRow() && (k === 'left' || k === 'right' || k === 'space')) freeFirst = !freeFirst;
       ui.refresh();
     },
+  };
+}
+
+/**
+ * Settings (F6): the AI engines, with GPT (Codex) and Gemini (Antigravity) a
+ * key away, and the settings that matter day to day, each stepped through with
+ * ←→ and kept at once. The office says what the rows and their choices are
+ * (src/remote.ts); the app's Settings window has everything else.
+ * `ui` is the console: {office, print, close, refresh, reload()}.
+ */
+export function settingsPanel(ui) {
+  let view = null;
+  let error = null;
+  let at = 0;
+  let flash = '';
+  /** A quick add going on (its runner), and one that needs signing in first. */
+  let busy = null;
+  let signIn = null;
+  /** Values picked here and not sent yet: sent when the keys stop, so stepping through choices is one save. */
+  const pending = new Map();
+  let timer = null;
+  const ROWS = 14;
+
+  const load = () =>
+    ui.office
+      .call('settings')
+      .then((v) => {
+        view = v;
+        ui.refresh();
+      })
+      .catch((e) => {
+        error = e.message;
+        ui.refresh();
+      });
+  void load();
+
+  /** Everything shown, in order; only quick adds and rows can be chosen. */
+  function items() {
+    if (!view) return [];
+    return [
+      { head: 'AI engines' },
+      ...view.engines.map((e) => ({ engine: e })),
+      ...view.quick.map((q) => ({ quick: q })),
+      { head: 'How they work' },
+      ...view.rows.map((r) => ({ row: r })),
+    ];
+  }
+  const choosable = (it) => !!(it.quick || it.row);
+  const valueOf = (r) => (pending.has(r.key) ? pending.get(r.key) : r.value);
+  const labelOf = (r, v) => r.options.find(([x]) => x === v)?.[1] ?? String(v);
+  const risky = (key, v) => key === 'approvals' && v === 'full';
+
+  function send() {
+    clearTimeout(timer);
+    timer = null;
+    for (const [key, value] of [...pending]) {
+      if (risky(key, value)) continue;
+      pending.delete(key);
+      ui.office
+        .call('settings.set', { key, value })
+        .then((v) => {
+          view = v;
+          const r = v.rows.find((x) => x.key === key);
+          flash = `${c.green('✓')} ${r ? `${r.label}: ${labelOf(r, r.value)}` : 'Kept'}`;
+          ui.refresh();
+        })
+        .catch((e) => {
+          flash = c.red(e.message);
+          ui.refresh();
+        });
+    }
+  }
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(send, 700);
+  };
+
+  function step(r, by) {
+    const now = r.options.findIndex(([v]) => v === valueOf(r));
+    const v = r.options[(Math.max(0, now) + by + r.options.length) % r.options.length][0];
+    if (v === r.value) pending.delete(r.key);
+    else pending.set(r.key, v);
+    if (risky(r.key, v)) flash = c.yellow('Full access: nothing is checked or asked, and agents can do anything on this PC, deleting files included. Enter keeps it · ← goes back');
+    later();
+  }
+
+  async function add(q) {
+    if (busy) return;
+    busy = q.runner;
+    signIn = null;
+    flash = c.dim(`Asking ${q.label} on this computer for its models…`);
+    ui.refresh();
+    try {
+      const r = await ui.office.call('engines.add', { runner: q.runner });
+      if (!r.ok) {
+        if (r.why === 'signin') signIn = q;
+        flash = r.why === 'signin' ? c.yellow(`${r.text} Press s to sign in (a page opens in your browser).`) : c.red(r.text);
+      } else {
+        view = r.view;
+        const names = r.models.slice(0, 4).join(', ');
+        flash = `${c.green('✓')} ${q.label} ${r.added ? 'is added' : 'is up to date'}: ${names}${r.models.length > 4 ? ` and ${r.models.length - 4} more` : ''}. Pick it per person (F2) or per seat (F5).`;
+        await ui.reload?.();
+      }
+    } catch (e) {
+      flash = c.red(e.message);
+    }
+    busy = null;
+    ui.refresh();
+  }
+
+  async function signInTo(q) {
+    flash = c.dim(`A sign-in page opens in your browser: approve it there…`);
+    ui.refresh();
+    const r = await ui.office.call('engines.signin', { runner: q.runner }).catch((e) => ({ ok: false, error: e.message }));
+    if (r.ok) return add(q);
+    flash = c.red(r.error ?? 'Signing in didn’t finish. Press s to try again.');
+    ui.refresh();
+  }
+
+  function moveTo(by) {
+    const list = items();
+    if (!list.some(choosable)) return;
+    let i = at;
+    do i = (i + by + list.length) % list.length;
+    while (!choosable(list[i]));
+    at = i;
+  }
+
+  return {
+    height: () => (view ? Math.min(items().length, ROWS) : 1) + 3,
+    lines(w) {
+      const out = [title('Settings', 'kept as you change them · the app’s Settings window has the rest')];
+      if (!view) {
+        out.push(error ? c.red(error) : c.dim('Asking the office…'), '', keys(['esc', 'close']));
+        return out.map((l) => fit(l, w));
+      }
+      const list = items();
+      if (!choosable(list[at] ?? {})) moveTo(1);
+      const { top, items: shown } = slice(list, at, ROWS);
+      shown.forEach((it, i) => {
+        const here = top + i === at;
+        const mark = here ? c.cyan('›') : ' ';
+        if (it.head) return out.push(`  ${c.bold(it.head)}`);
+        if (it.engine) return out.push(`    ${it.engine.line}${it.engine.default ? c.dim('  (new hires)') : ''}`);
+        if (it.quick) {
+          const q = it.quick;
+          const text = busy === q.runner ? `… ${q.label}` : q.has ? `↻ ${q.label}: bring its models up to date` : `+ ${q.label}`;
+          return out.push(`${mark}   ${here ? c.bold(c.green(text)) : c.green(text)}`);
+        }
+        const r = it.row;
+        const v = valueOf(r);
+        const shownValue = here ? c.bold(`‹ ${labelOf(r, v)} ›`) : labelOf(r, v);
+        out.push(`${mark}   ${pad(c.dim(r.label), 22)} ${shownValue}${pending.has(r.key) ? c.yellow(' •') : ''}`);
+      });
+      const sel = list[at];
+      out.push(flash || c.dim(sel?.row?.hint ?? (sel?.quick ? 'Uses the one signed in on this computer, on its plan, with every model it offers.' : '')));
+      out.push(sel?.quick ? keys(['↑↓', 'choose'], ['enter', sel.quick.has ? 'update' : 'add'], ...(signIn ? [['s', 'sign in']] : []), ['esc', 'close']) : keys(['↑↓', 'choose'], ['←→', 'change'], ['enter', 'keep'], ['esc', 'close']));
+      return out.map((l) => fit(l, w));
+    },
+    key(str, key = {}) {
+      const k = key.name;
+      if (k === 'escape' || (key.ctrl && k === 'c') || k === 'f6' || k === 'q') return ui.close();
+      if (!view) return;
+      flash = '';
+      const sel = items()[at];
+      if (k === 'up' || k === 'k' || (k === 'tab' && key.shift)) moveTo(-1);
+      else if (k === 'down' || k === 'j' || k === 'tab') moveTo(1);
+      else if (k === 's' && signIn) void signInTo(signIn);
+      else if (sel?.quick && (k === 'return' || k === 'space')) void add(sel.quick);
+      else if (sel?.row && (k === 'left' || k === 'h')) step(sel.row, -1);
+      else if (sel?.row && (k === 'right' || k === 'l' || k === 'space')) step(sel.row, 1);
+      else if (sel?.row && k === 'return') {
+        // Enter keeps what's picked now, full access included
+        const v = valueOf(sel.row);
+        if (risky(sel.row.key, v)) {
+          pending.delete(sel.row.key);
+          ui.office
+            .call('settings.set', { key: sel.row.key, value: v })
+            .then((nv) => {
+              view = nv;
+              flash = c.yellow('Full access is on: nothing is asked.');
+              ui.refresh();
+            })
+            .catch((e) => {
+              flash = c.red(e.message);
+              ui.refresh();
+            });
+        }
+        send();
+      }
+      ui.refresh();
+    },
+    /** Closing sends what was picked (full access only with Enter). */
+    done: send,
   };
 }

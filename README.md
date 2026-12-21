@@ -297,7 +297,8 @@ engines use the Codex or Antigravity already signed in on this computer (your Ch
 Google account), with every model they offer to pick per person or per team seat. It's kept at
 once; if the program isn't installed or signed in, it says so (with a *Sign in* button). Clicking
 again brings the list of models up to date. Each engine shows as one line; click it for its
-details. Everything else is under *Other engines*, whose *Add engine* adds:
+details. In the terminal it's F6 (Settings, below) or `lgih engines add gpt` / `lgih engines add
+gemini`. Everything else is under *Other engines*, whose *Add engine* adds:
 
 | Engine | Runs in | Paid by |
 |---|---|---|
@@ -473,13 +474,18 @@ A status bar stays at the bottom: how many people, how many working, what's wait
 how much of the plan is used (and whether the office is slowing down), jobs shipped. Above it,
 a line for each person working, Claude Code style: a spinner, what they're up to said a little
 sillier ("Dilly-dallying…", "Herding cats…"), how long they've been at it and this turn's tokens
-climbing. Two small panels open above those, worked with the keyboard:
+climbing. Small panels open above those, worked with the keyboard:
 
 - **F2 (or `/people`)**: everyone, with their engine and model. ↑↓ chooses someone, ←→ changes
   their model, `e` their engine, `i` turns ideas on or off, `s` opens their skills, Enter talks
   to them, `x` twice lets them go, `+` hires someone.
 - **F3 (or `/skills dana`)**: the skills installed for their engine; type to filter, space picks,
   Enter saves. Nothing picked: they use any skill that fits.
+- **F6 (or `/settings`)**: the AI engines, with *+ GPT (Codex)* and *+ Gemini (Antigravity)*
+  one Enter away (not signed in: `s` signs in), and the settings that matter day to day: what new
+  hires work in and on, approvals, pitches, your plan and pace, working lean, warm caches, closing
+  the window. ←→ changes one and it's kept at once (full access only once you press Enter). The
+  app's Settings window has the rest.
 
 **Teams, a click apart.** Across the top, a tile for the whole office, one for each team and a
 last one that says *+ new team*. Each tile shows the last couple of things that terminal said and

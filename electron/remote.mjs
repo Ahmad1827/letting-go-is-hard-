@@ -19,6 +19,8 @@ const REMOTE_FILE = path.join(REMOTE_DIR, 'remote.json');
 
 /** How long the office has to answer before the terminal is told it didn't. */
 const ANSWER_MS = 60_000;
+/** Signing in waits for someone to approve a page in their browser. */
+const SLOW_MS = { 'engines.signin': 10 * 60_000 };
 
 /**
  * getWindow(): the office's window, or null. version: the app's. local: requests
@@ -63,7 +65,7 @@ export function startRemote({ ipcMain, getWindow, version, local = {} }) {
     const timer = setTimeout(() => {
       pending.delete(cid);
       send(c, { id, ok: false, value: 'The office didn’t answer in time.' });
-    }, ANSWER_MS);
+    }, SLOW_MS[method] ?? ANSWER_MS);
     pending.set(cid, { c, id, timer });
     win.webContents.send('remote:call', cid, method, params ?? {});
   }

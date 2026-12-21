@@ -1,0 +1,115 @@
+// GPT or Gemini in one click: the harness already installed and signed in on
+// this computer, on its plan, with every model it offers. Used by the Settings
+// window's + buttons and by the terminal's settings panel (src/remote.ts), so
+// both add the same engine the same way.
+import { bus } from '../bus';
+import type { EngineConfig, ModelPrice, Settings } from '../agents/types';
+
+/** Windows or not: Antigravity installs with a different command on each. */
+const onWindows = /win/i.test(navigator.platform);
+/**
+ * Agents in another harness: OpenAI's Codex, and Google's Antigravity (how a
+ * personal Google account uses Gemini since June 2026) or Gemini CLI (for a key).
+ */
+export const HARNESSES = {
+  codex: {
+    name: 'Codex',
+    command: 'codex',
+    option: 'Codex (OpenAI: your ChatGPT plan, or an API key)',
+    install: 'npm install -g @openai/codex',
+    plan: 'your ChatGPT plan',
+    key: 'an OpenAI API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    signIn: 'Sign in runs Codex’s own login: your browser opens a ChatGPT page. Once signed in, its usage windows are paced like your Claude plan’s.',
+    hint: 'GPT works in OpenAI’s own agent, Codex, with its own tools and instructions, so it works the way it was trained to. Codex agents join teams with everyone else.',
+  },
+  antigravity: {
+    name: 'Antigravity',
+    command: 'agy',
+    option: 'Antigravity (Google: your Google account, or a Gemini API key)',
+    install: onWindows ? 'in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    plan: 'your Google account, free or on a Google AI plan',
+    key: 'a Gemini API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    signIn: 'Sign in runs Antigravity’s own login: your browser opens a Google page. Once signed in, its quota (weekly on Google AI Plus and up) is paced like your Claude plan’s.',
+    hint: 'Gemini works in Google’s own agent, Antigravity CLI, with its own tools, and the office’s instructions go in its system prompt. Antigravity agents join teams with everyone else.',
+  },
+  gemini: {
+    name: 'Gemini CLI',
+    command: 'gemini',
+    option: 'Gemini CLI (Google: a Gemini API key, or a work account)',
+    install: 'npm install -g @google/gemini-cli',
+    plan: 'a Google work account with Gemini Code Assist Standard or Enterprise (personal accounts use Antigravity now)',
+    key: 'a Gemini API key (paid by the token, counted against the spending cap)',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    signIn: 'Sign in runs Gemini CLI’s own login: your browser opens a Google page. Google no longer lets personal accounts sign in here: on one, add Antigravity instead.',
+    hint: 'Gemini works in Google’s older agent, Gemini CLI, with its own tools and instructions. On a personal Google account, add Antigravity instead.',
+  },
+} as const;
+
+/** An engine on one line: its name, whose plan or key, how many models. */
+export function engineLine(eng: EngineConfig) {
+  const on = eng.provider ? (eng.provider.local ? 'this computer' : `${eng.provider.name}, an API key`)
+    : eng.runner ? (eng.auth === 'key' ? 'an API key' : eng.runner === 'codex' ? 'your ChatGPT plan' : 'your Google account')
+    : eng.env?.CLAUDE_CONFIG_DIR || eng.ownLogin ? 'another Claude account' : 'your Claude plan';
+  const n = eng.models.filter((m) => m.id).length;
+  return `${eng.name} · ${on}${n ? ` · ${n} model${n === 1 ? '' : 's'}` : ''}`;
+}
+
+export type QuickRunner = 'codex' | 'antigravity';
+export const QUICK: Record<QuickRunner, string> = { codex: 'GPT (Codex)', antigravity: 'Gemini (Antigravity)' };
+
+/** A model a harness lists, with what it said about it. */
+interface Listed { id: string; label: string; context?: number; maxOut?: number; price?: ModelPrice }
+type Engines = {
+  models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
+  signIn(e: EngineConfig): Promise<{ ok: boolean }>;
+};
+const bridge = () => (window as { office?: { engines?: Engines } }).office?.engines;
+
+export type QuickResult =
+  | { ok: true; engine: EngineConfig; added: boolean; listed: Listed[] }
+  | { ok: false; why: 'app' | 'missing' | 'signin' | 'other'; text: string };
+
+/** The one engine on this harness's plan (the login on this computer) in `engines`, or a new one for it. */
+function planEngine(engines: EngineConfig[], runner: QuickRunner): { eng: EngineConfig; had: boolean } {
+  const had = engines.find((e) => e.runner === runner && (e.auth ?? 'plan') === 'plan' && !e.ownLogin);
+  const h = HARNESSES[runner];
+  return { had: !!had, eng: had ? structuredClone(had) : { id: `${runner}-${Date.now().toString(36)}`, name: h.name, command: h.command, env: {}, runner, auth: 'plan', models: [{ id: '', label: 'Main model' }], tiers: { main: '' } } };
+}
+
+/**
+ * Asks the harness for its models and keeps the engine with all of them at
+ * once (saved into `live`, the settings as they are now). Already there: its
+ * models are brought up to date. `engines` is where to look for it (the
+ * Settings window passes what it's editing).
+ */
+export async function quickAdd(live: Settings, runner: QuickRunner, engines: EngineConfig[] = live.engines): Promise<QuickResult> {
+  const b = bridge();
+  const h = HARNESSES[runner];
+  if (!b) return { ok: false, why: 'app', text: 'Only in the desktop app.' };
+  const { eng, had } = planEngine(engines, runner);
+  const r = await b.models(eng).catch((e: Error) => ({ error: e.message, models: undefined }));
+  if (r.error || !r.models?.length) {
+    const why = r.error ?? 'it listed no models';
+    if (/ENOENT|not found|installed/i.test(why)) return { ok: false, why: 'missing', text: `${h.name} isn't installed on this computer. Install it (${h.install}), then try again.` };
+    if (/sign|auth|log ?in|credential/i.test(why)) return { ok: false, why: 'signin', text: `${h.name} isn't signed in.` };
+    return { ok: false, why: 'other', text: `${h.name} didn't answer: ${why}` };
+  }
+  // every model it offers, to pick per person or per seat; '' keeps its own default
+  eng.models = [{ id: '', label: `${h.name}'s default` }, ...r.models.map((m) => ({ id: m.id, label: m.label || m.id }))];
+  eng.tiers = { main: eng.tiers?.main ?? '' };
+  const saved = structuredClone(live);
+  const at = saved.engines.findIndex((e) => e.id === eng.id);
+  if (at >= 0) saved.engines[at] = structuredClone(eng);
+  else saved.engines.push(structuredClone(eng));
+  bus.emit('settings:save', saved);
+  return { ok: true, engine: eng, added: !had, listed: r.models };
+}
+
+/** Runs the harness's own login (a browser page opens); true once signed in. */
+export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner): Promise<boolean> {
+  const b = bridge();
+  if (!b) return false;
+  return (await b.signIn(planEngine(engines, runner).eng).catch(() => ({ ok: false }))).ok;
+}
