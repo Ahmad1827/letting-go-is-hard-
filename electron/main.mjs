@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, shell } from 'electron';
+import { accountsOf } from './accounts.mjs';
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,6 +161,7 @@ ipcMain.handle('engine:models', async (_e, eng, key) => {
   }
 });
 ipcMain.handle('engine:key-set', (_e, id, key) => setKey(id, key));
+ipcMain.handle('engine:accounts', (_e, engines) => accountsOf(engines));
 ipcMain.handle('engine:key-info', (_e, ids) => Object.fromEntries(ids.map((id) => [id, keyInfo(id)])));
 ipcMain.handle('spend:get', () => spendStatus(settings().spendCap));
 

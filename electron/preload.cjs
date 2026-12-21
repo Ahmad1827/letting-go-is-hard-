@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('office', {
     models: (engine, key) => ipcRenderer.invoke('engine:models', engine, key),
     setKey: (id, key) => ipcRenderer.invoke('engine:key-set', id, key),
     keyInfo: (ids) => ipcRenderer.invoke('engine:key-info', ids),
+    /** The email each engine is signed in with (null: not signed in, or on a key). */
+    accounts: (engines) => ipcRenderer.invoke('engine:accounts', engines),
     /** Sign Codex (ChatGPT) or Gemini CLI (Google) in: the browser opens. */
     signIn: (engine) => ipcRenderer.invoke('engine:sign-in', engine),
   },
