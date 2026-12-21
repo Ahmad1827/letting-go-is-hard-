@@ -186,7 +186,11 @@ async function testRunner(eng) {
 }
 
 /** Sign a harness in (Codex to ChatGPT, Antigravity or Gemini CLI to Google) from Settings. */
-ipcMain.handle('engine:sign-in', (_e, eng) => agents.signIn(eng));
+// what the sign-in prints (the page to open, a code to type) goes to the window as it comes
+ipcMain.handle('engine:sign-in', (e, eng, opts) =>
+  agents.signIn(eng, { device: !!opts?.device, onLine: (line) => !e.sender.isDestroyed() && e.sender.send('engine:sign-in-line', eng.id, line) }),
+);
+ipcMain.handle('engine:sign-in-cancel', () => agents.cancelSignIn());
 
 /** A provider's engine works if its key lists models and the ones picked are among them. */
 async function testProvider(eng) {

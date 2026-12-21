@@ -66,8 +66,10 @@ export function askGemini(eng, launch, key) {
 }
 
 /** Sign Gemini CLI in to a Google account: its own login opens the browser. */
-export async function signInGemini(eng, launch) {
+export async function signInGemini(eng, launch, hooks = {}) {
   const p = spawn(launch.file, [...launch.pre, '--acp'], { cwd: launch.cwd, env: launch.env, windowsHide: true });
+  hooks.onProc?.(p);
+  if (hooks.lines) p.stderr?.on('data', hooks.lines());
   const conn = rpc(p, { jsonrpc: true, onRequest: () => ({}), onNotify: () => {} });
   try {
     await conn.call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
