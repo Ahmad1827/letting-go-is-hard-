@@ -58,7 +58,8 @@ async function codexEmail(eng) {
   const said = await new Promise((resolve) =>
     execFile(eng.command || 'codex', ['login', 'status'], { env: { ...process.env, CODEX_HOME: home }, timeout: 10_000, windowsHide: true, shell: process.platform === 'win32' }, (err, out, errOut) => resolve(err ? '' : `${out}${errOut}`)),
   );
-  return EMAIL.exec(said)?.[0] ?? null;
+  // signed in, with the email somewhere this can't read: true
+  return EMAIL.exec(said)?.[0] ?? (/logged in/i.test(said) && !/not logged in/i.test(said) ? true : null);
 }
 
 async function antigravityEmail(eng) {
@@ -73,8 +74,8 @@ async function geminiEmail(eng) {
 }
 
 /**
- * The email an engine is signed in with, or null when it isn't signed in (or
- * keeps it somewhere this can't read). An engine on a key or a provider: null.
+ * The email an engine is signed in with; true when it's signed in but the email
+ * can't be read; null when it isn't signed in. An engine on a key or a provider: null.
  */
 export async function accountOf(eng) {
   if (!eng || eng.provider || eng.auth === 'key') return null;

@@ -47,6 +47,14 @@ app.whenReady().then(async () => {
   const codexTyped = { id: 'x3', name: 'Codex (typed)', command: 'codex-not-here', env: { CODEX_HOME: codexHome }, runner: 'codex', auth: 'plan', models: [] };
   check((await accountOf(codexTyped)) === 'profile@example.com', 'Codex: or its profile claim, in a CODEX_HOME', await accountOf(codexTyped));
 
+  // Codex keeping its login somewhere else (the system's keyring): `codex login status` says it's signed in, without an email
+  const fakeCodex = path.join(tmp, 'codex-fake');
+  writeFileSync(fakeCodex, '#!/bin/sh\necho "Logged in using ChatGPT"\n', { mode: 0o755 });
+  const codexKeyring = { id: 'x4', name: 'Codex (keyring)', command: fakeCodex, env: { CODEX_HOME: path.join(tmp, 'no-codex-home') }, runner: 'codex', auth: 'plan', models: [] };
+  if (process.platform !== 'win32') check((await accountOf(codexKeyring)) === true, 'Codex signed in with no email to read: signed in (true), not “not signed in”', await accountOf(codexKeyring));
+  writeFileSync(fakeCodex, '#!/bin/sh\necho "Not logged in"\n', { mode: 0o755 });
+  if (process.platform !== 'win32') check((await accountOf(codexKeyring)) === null, 'and “Not logged in” is not signed in', await accountOf(codexKeyring));
+
   // Antigravity and Gemini CLI on another Google account
   const agy = { id: 'g2', name: 'Antigravity (2)', command: 'agy', env: {}, runner: 'antigravity', auth: 'plan', ownLogin: true, models: [] };
   json(path.join(accountHome(agy), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'), { token: { access_token: 'secret' }, id_token_email: 'google@example.com' });
