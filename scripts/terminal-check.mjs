@@ -382,6 +382,37 @@ check(hires.length === 3 && hires.every(([, p]) => p.model === 'claude-opus-5-5'
 check(created?.name === 'Web' && created.manager === 'Ann' && created.workers.length === 3, 'then makes the team, the free one leading');
 check(made.at(-1)?.[0] === 'view' && made.at(-1)[1] === 'Web', 'and the console switches to the new team’s terminal');
 
+// ---------------------------------------------------------------- lgih brought up to date by the office it starts
+
+{
+  console.log('lgih updated while it starts the office:');
+  const { cpSync, readFileSync: read } = await import('node:fs');
+  const home2 = mkdtempSync(path.join(os.tmpdir(), 'lgih-update-'));
+  const bin = path.join(home2, 'bin');
+  const BIN = path.dirname(LGIH);
+  // the lgih installed before: this one, at an older version
+  cpSync(BIN, bin, { recursive: true });
+  writeFileSync(path.join(bin, 'version.json'), JSON.stringify({ version: '0.0.1' }));
+  // the app it starts puts a newer lgih in its place (one that says so in its status), then answers
+  const newer = path.join(home2, 'newer');
+  cpSync(BIN, newer, { recursive: true });
+  writeFileSync(path.join(newer, 'lib', 'render.mjs'), `${read(path.join(BIN, 'lib', 'render.mjs'), 'utf8')}\nexport const NEWER = 'the newer lgih';\n`);
+  writeFileSync(path.join(newer, 'lib', 'commands.mjs'), read(path.join(BIN, 'lib', 'commands.mjs'), 'utf8').replace("import { c, needsYou,", "import { NEWER, c, needsYou,").replace('return out(flags, s, statusTable(s));', 'return out(flags, s, `${NEWER}\\n${statusTable(s)}`);'));
+  writeFileSync(path.join(newer, 'version.json'), JSON.stringify({ version: '0.0.2' }));
+  const fakeApp = path.join(home2, 'app.mjs');
+  writeFileSync(fakeApp, `import { cpSync, writeFileSync } from 'node:fs';
+cpSync(${JSON.stringify(newer)}, ${JSON.stringify(bin)}, { recursive: true });
+writeFileSync(${JSON.stringify(path.join(home2, 'remote.json'))}, JSON.stringify({ port: ${server.address().port}, token: ${JSON.stringify(token)}, pid: process.pid }));
+`);
+  const r = await new Promise((resolve) =>
+    execFile(process.execPath, [path.join(bin, 'lgih.mjs'), 'status'], { env: { ...env, LETTING_GO_HOME: home2, LETTING_GO_NO_START: '', LETTING_GO_APP: JSON.stringify({ command: process.execPath, args: [fakeApp] }) }, cwd: home2, timeout: 60_000 }, (err, stdout, stderr) =>
+      resolve({ code: err?.code ?? 0, out: `${stdout}${stderr}` }),
+    ),
+  );
+  check(r.code === 0 && !/SyntaxError|does not provide/.test(r.out), 'it doesn’t mix its old files with the new ones');
+  check(/the newer lgih/.test(r.out) && /Ann/.test(r.out), 'it carries on as the newer lgih, and does what it was asked');
+}
+
 // ---------------------------------------------------------------- the console in a real terminal (tmux), clicked
 
 const hasTmux = await new Promise((r) => execFile('tmux', ['-V'], (err) => r(!err)));
