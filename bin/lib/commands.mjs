@@ -253,7 +253,7 @@ export async function run(office, cmd, rest, flags, print = console.log) {
         let r = await call('engines.add', { runner });
         if (!r.ok && r.why === 'signin') {
           const code = !!(flags.code || flags['device-auth']);
-          print(c.dim(`${r.text} ${code ? 'Open the page below in any browser and type the code…' : 'A sign-in page opens in your browser: approve it there (or open the page below)…'}`));
+          print(c.dim(`${r.text} ${code ? 'Open the page below in any browser and type the code. If the page doesn’t ask for the code: turn on device code authorization in ChatGPT’s security settings (an admin does it for a workspace), then open the page again.' : 'A sign-in page opens in your browser: approve it there (or open the page below)…'}`));
           const stop = await office.listen((event, data) => event === 'signin' && print(/https?:\/\//.test(data.line) ? c.cyan(data.line) : data.line));
           const s = await call('engines.signin', { runner, device: code }).finally(stop);
           if (s.ok) r = await call('engines.add', { runner });

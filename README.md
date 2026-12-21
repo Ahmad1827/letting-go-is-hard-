@@ -349,7 +349,9 @@ always see which account an agent works on. While signing in, what the sign-in p
 to open, a code to type) shows in Settings and in F6, so a browser that didn't open, or opened
 somewhere else, isn't a dead end; *Cancel* (Esc in F6) stops one that's waiting. Codex can also
 *Sign in with a code* (`codex login --device-auth`, or `lgih engines add gpt --code`): open the page
-in any browser, on any computer, and type the code. Nothing has to come back to this computer,
+in any browser, on any computer, and type the code. (It has to be turned on first: device code
+authorization in ChatGPT's security settings, or by an admin for a workspace. Until then the page
+just signs you in to ChatGPT without asking for the code.) Nothing has to come back to this computer,
 which helps under WSL or on a machine without a browser. Each account is its own pool, so a second Claude, ChatGPT or Google
 account has its own section in the usage panel and is paced on its own, holding only the people
 on it. (A Claude Code engine can also be pointed at a Claude Code folder with `CLAUDE_CONFIG_DIR`.)

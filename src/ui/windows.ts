@@ -139,7 +139,7 @@ function initSettings() {
       const start = async (device: boolean) => {
         const b = office()?.engines;
         if (!b) return void (signed.textContent = 'Only in the desktop app.');
-        signed.textContent = device ? 'Open the page below in any browser and type the code…' : 'Your browser opens: approve it there (or open the page below)…';
+        signed.textContent = device ? 'Open the page below in any browser and type the code. If the page doesn’t ask for the code: turn on device code authorization in ChatGPT’s security settings (an admin does it for a workspace), then open the page again.' : 'Your browser opens: approve it there (or open the page below)…';
         said.replaceChildren();
         cancel.hidden = false;
         const stop = onSignInLine((id, line) => id === eng.id && said.append(lineOf(line)));

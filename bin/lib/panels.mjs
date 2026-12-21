@@ -426,6 +426,9 @@ export function settingsPanel(ui) {
   /** A sign-in waiting for the browser, and what it printed (the page to open, a code to type). */
   let signing = false;
   let said = [];
+  /** Signing in with a code: what to do when the page doesn't ask for it. */
+  let codeHint = false;
+  const CODE_HINT = 'Page doesn’t ask for the code? Turn on device code authorization in ChatGPT’s security settings, then open it again.';
   /** Text being typed into a row: {key, buf}. */
   let editing = null;
   /** Choices and numbers stepped and not sent yet (sent when the keys stop); a pick's choice. */
@@ -520,6 +523,7 @@ export function settingsPanel(ui) {
     confirm = null;
     signing = key.startsWith('signin');
     if (signing) said = [];
+    codeHint = key === 'signin.device';
     const p = page();
     flash = c.dim(!signing ? 'Working on it…' : key === 'signin.device' ? 'Signing in: open the page below in any browser and type the code. Esc cancels.' : 'Signing in: approve it in the browser that opens, or open the page below. Esc cancels.');
     ui.refresh();
@@ -644,7 +648,7 @@ export function settingsPanel(ui) {
   }
 
   return {
-    height: () => (view ? Math.min(rows().length, ROWS) : 1) + 3 + said.length,
+    height: () => (view ? Math.min(rows().length, ROWS) : 1) + 3 + said.length + (signing && codeHint ? 1 : 0),
     lines(w) {
       const where = stack.length > 1 ? `Settings › ${view?.title ?? '…'}` : 'Settings';
       const out = [title(where, 'kept as you change them')];
@@ -659,6 +663,7 @@ export function settingsPanel(ui) {
       const sel = list[at];
       // what the sign-in printed (in full in the stream above, where a long address can wrap)
       for (const l of said) out.push(/https?:\/\//.test(l) ? c.cyan(l) : c.bold(l));
+      if (signing && codeHint) out.push(c.yellow(CODE_HINT));
       out.push(flash || (confirm && sel?.key === confirm ? c.yellow(sel.confirm) : c.dim(sel?.hint ?? '')));
       out.push(signing ? keys(['esc', 'cancel signing in']) : legend(sel));
       return out.map((l) => fit(l, w));
