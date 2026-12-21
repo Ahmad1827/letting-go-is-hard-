@@ -404,72 +404,82 @@ export function newTeamPanel(ui, given = '') {
 }
 
 /**
- * Settings (F6): the AI engines, with GPT (Codex) and Gemini (Antigravity) a
- * key away, and the settings that matter day to day, each stepped through with
- * ←→ and kept at once. The office says what the rows and their choices are
- * (src/remote.ts); the app's Settings window has everything else.
+ * Settings (F6): every setting the app's Settings window has, on pages the
+ * office describes (src/settingsdesk.ts): the main page, and one for each
+ * engine (Enter on it). ←→ steps a choice or a number, Enter types text (a
+ * key is never shown), runs an action or opens a page; each change is kept at
+ * once. Esc goes back, then closes.
  * `ui` is the console: {office, print, close, refresh, reload()}.
  */
 export function settingsPanel(ui) {
   let view = null;
   let error = null;
+  /** The pages opened, the main one first; where the cursor was on each. */
+  const stack = ['main'];
+  const places = new Map();
   let at = 0;
   let flash = '';
-  /** A quick add going on (its runner), and one that needs signing in first. */
-  let busy = null;
+  /** An action going on, one that wants a second Enter, and what `s` signs in. */
+  let busy = false;
+  let confirm = null;
   let signIn = null;
-  /** Values picked here and not sent yet: sent when the keys stop, so stepping through choices is one save. */
+  /** Text being typed into a row: {key, buf}. */
+  let editing = null;
+  /** Choices and numbers stepped and not sent yet (sent when the keys stop); a pick's choice. */
   const pending = new Map();
+  const picks = new Map();
   let timer = null;
-  const ROWS = 14;
+  const ROWS = 16;
+  const page = () => stack.at(-1);
 
-  const load = () =>
+  const show = (v) => {
+    view = v;
+    error = null;
+    ui.refresh();
+  };
+  const load = (p = page()) =>
     ui.office
-      .call('settings')
-      .then((v) => {
-        view = v;
-        ui.refresh();
-      })
+      .call('settings', { page: p })
+      .then(show)
       .catch((e) => {
         error = e.message;
         ui.refresh();
       });
   void load();
 
-  /** Everything shown, in order; only quick adds and rows can be chosen. */
-  function items() {
-    if (!view) return [];
-    return [
-      { head: 'AI engines' },
-      ...view.engines.map((e) => ({ engine: e })),
-      ...view.quick.map((q) => ({ quick: q })),
-      { head: 'How they work' },
-      ...view.rows.map((r) => ({ row: r })),
-    ];
-  }
-  const choosable = (it) => !!(it.quick || it.row);
+  const rows = () => view?.rows ?? [];
+  const choosable = (r) => !!r && !['head', 'line'].includes(r.kind);
   const valueOf = (r) => (pending.has(r.key) ? pending.get(r.key) : r.value);
-  const labelOf = (r, v) => r.options.find(([x]) => x === v)?.[1] ?? String(v);
-  const risky = (key, v) => key === 'approvals' && v === 'full';
+  const labelOf = (r, v) => r.options.find(([x]) => x === v)?.[1] ?? (v === '' || v === null ? '—' : String(v));
+  const numText = (r, v) => (v === null || v === undefined ? r.blank ?? '—' : `${r.step < 1 ? Number(v.toFixed(2)) : v}${r.unit ? ` ${r.unit}` : ''}`);
+  const risky = (r, v) => r.risky !== undefined && v === r.risky && v !== r.value;
+  const fail = (e) => {
+    flash = c.red(e.message ?? String(e));
+    busy = false;
+    ui.refresh();
+  };
 
+  function set(key, value) {
+    const p = page();
+    return ui.office
+      .call('settings.set', { page: p, key, value })
+      .then((v) => {
+        if (page() === p) view = v;
+        const r = v.rows.find((x) => x.key === key);
+        flash = `${c.green('✓')} ${r ? `${r.label}: ${r.kind === 'choice' ? labelOf(r, r.value) : r.kind === 'number' ? numText(r, r.value) : r.secret ? 'saved' : r.value || '—'}` : 'Kept'}`;
+        void ui.reload?.();
+        ui.refresh();
+      })
+      .catch(fail);
+  }
   function send() {
     clearTimeout(timer);
     timer = null;
     for (const [key, value] of [...pending]) {
-      if (risky(key, value)) continue;
+      const r = rows().find((x) => x.key === key);
+      if (r && risky(r, value)) continue;
       pending.delete(key);
-      ui.office
-        .call('settings.set', { key, value })
-        .then((v) => {
-          view = v;
-          const r = v.rows.find((x) => x.key === key);
-          flash = `${c.green('✓')} ${r ? `${r.label}: ${labelOf(r, r.value)}` : 'Kept'}`;
-          ui.refresh();
-        })
-        .catch((e) => {
-          flash = c.red(e.message);
-          ui.refresh();
-        });
+      void set(key, value);
     }
   }
   const later = () => {
@@ -478,49 +488,90 @@ export function settingsPanel(ui) {
   };
 
   function step(r, by) {
-    const now = r.options.findIndex(([v]) => v === valueOf(r));
-    const v = r.options[(Math.max(0, now) + by + r.options.length) % r.options.length][0];
-    if (v === r.value) pending.delete(r.key);
-    else pending.set(r.key, v);
-    if (risky(r.key, v)) flash = c.yellow('Full access: nothing is checked or asked, and agents can do anything on this PC, deleting files included. Enter keeps it · ← goes back');
-    later();
+    if (r.kind === 'choice') {
+      const now = r.options.findIndex(([v]) => v === valueOf(r));
+      const v = r.options[(Math.max(0, now) + by + r.options.length) % r.options.length][0];
+      if (v === r.value) pending.delete(r.key);
+      else pending.set(r.key, v);
+      if (risky(r, v)) flash = c.yellow(`${labelOf(r, v)}: Enter keeps it · ← goes back`);
+      return later();
+    }
+    if (r.kind === 'number') {
+      const now = valueOf(r) ?? (by > 0 ? r.min - r.step : r.min);
+      let v = Math.round((now + by * r.step) * 100) / 100;
+      // past the bottom of one that can be blank: blank (no cap)
+      v = v < r.min ? (r.blank ? null : r.min) : Math.min(r.max, v);
+      if (v === r.value) pending.delete(r.key);
+      else pending.set(r.key, v);
+      return later();
+    }
+    if (r.kind === 'pick') {
+      const i = picks.get(r.key) ?? 0;
+      picks.set(r.key, (i + by + r.options.length) % r.options.length);
+    }
   }
 
-  async function add(q) {
+  async function act(key, value) {
     if (busy) return;
-    busy = q.runner;
-    signIn = null;
-    flash = c.dim(`Asking ${q.label} on this computer for its models…`);
+    busy = true;
+    confirm = null;
+    const p = page();
+    flash = c.dim('Working on it…');
     ui.refresh();
     try {
-      const r = await ui.office.call('engines.add', { runner: q.runner });
-      if (!r.ok) {
-        if (r.why === 'signin') signIn = q;
-        flash = r.why === 'signin' ? c.yellow(`${r.text} Press s to sign in (a page opens in your browser).`) : c.red(r.text);
-      } else {
-        view = r.view;
-        const names = r.models.slice(0, 4).join(', ');
-        flash = `${c.green('✓')} ${q.label} ${r.added ? 'is added' : 'is up to date'}: ${names}${r.models.length > 4 ? ` and ${r.models.length - 4} more` : ''}. Pick it per person (F2) or per seat (F5).`;
-        await ui.reload?.();
-      }
+      const r = await ui.office.call('settings.act', { page: p, key, value });
+      signIn = r.signIn ? { key: r.signIn, page: p } : null;
+      flash = r.ok ? c.green(r.text) : signIn ? c.yellow(r.text) : c.red(r.text);
+      if (r.view.page !== p) open(r.view.page, r.view);
+      else view = r.view;
+      void ui.reload?.();
     } catch (e) {
-      flash = c.red(e.message);
+      return fail(e);
     }
-    busy = null;
+    busy = false;
     ui.refresh();
   }
 
-  async function signInTo(q) {
-    flash = c.dim(`A sign-in page opens in your browser: approve it there…`);
+  /** `s` after something needed signing in: the quick add's harness, or this engine. */
+  async function doSignIn() {
+    const s = signIn;
+    signIn = null;
+    if (s.key.startsWith('quick:')) {
+      flash = c.dim('A sign-in page opens in your browser: approve it there…');
+      ui.refresh();
+      const r = await ui.office.call('engines.signin', { runner: s.key.slice(6) }).catch((e) => ({ ok: false, error: e.message }));
+      if (!r.ok) return fail(new Error(r.error ?? 'Signing in didn’t finish. Try again.'));
+      return act(s.key);
+    }
+    flash = c.dim('A sign-in page opens in your browser: approve it there…');
     ui.refresh();
-    const r = await ui.office.call('engines.signin', { runner: q.runner }).catch((e) => ({ ok: false, error: e.message }));
-    if (r.ok) return add(q);
-    flash = c.red(r.error ?? 'Signing in didn’t finish. Press s to try again.');
-    ui.refresh();
+    await act('signin');
+  }
+
+  function open(p, v) {
+    send();
+    places.set(page(), at);
+    if (p === 'main') stack.splice(1);
+    else stack.push(p);
+    at = places.get(p) ?? 0;
+    pending.clear();
+    if (v) show(v);
+    else {
+      view = null;
+      void load(p);
+    }
+  }
+  function back() {
+    send();
+    places.delete(page());
+    stack.pop();
+    at = places.get(page()) ?? 0;
+    view = null;
+    void load();
   }
 
   function moveTo(by) {
-    const list = items();
+    const list = rows();
     if (!list.some(choosable)) return;
     let i = at;
     do i = (i + by + list.length) % list.length;
@@ -528,71 +579,128 @@ export function settingsPanel(ui) {
     at = i;
   }
 
+  function rowLine(r, here) {
+    const mark = here ? c.cyan('›') : ' ';
+    const label = (w = 28) => pad(c.dim(r.label), w);
+    switch (r.kind) {
+      case 'head':
+        return `  ${c.bold(r.label)}`;
+      case 'line':
+        return `    ${r.tone === 'ok' ? c.green(r.label) : r.tone === 'warn' ? c.yellow(r.label) : c.dim(r.label)}`;
+      case 'choice': {
+        const v = labelOf(r, valueOf(r));
+        return `${mark}   ${label()} ${here ? c.bold(`‹ ${v} ›`) : v}${pending.has(r.key) ? c.yellow(' •') : ''}`;
+      }
+      case 'number': {
+        const typing = editing?.key === r.key;
+        const v = typing ? `${editing.buf}${c.cyan('▏')}` : numText(r, valueOf(r));
+        return `${mark}   ${label()} ${here && !typing ? c.bold(`‹ ${v} ›`) : v}${pending.has(r.key) ? c.yellow(' •') : ''}`;
+      }
+      case 'text': {
+        if (editing?.key === r.key) return `${mark}   ${label()} ${r.secret ? '•'.repeat(editing.buf.length) : editing.buf}${c.cyan('▏')}`;
+        const v = r.secret ? c.dim(r.placeholder ?? '') : r.value ? r.value : c.dim(r.placeholder ?? '—');
+        return `${mark}   ${label()} ${here ? c.bold(v) : v}`;
+      }
+      case 'action':
+        return `${mark}   ${here ? c.bold(c.green(r.label)) : c.green(r.label)}`;
+      case 'pick': {
+        const [, what] = r.options[picks.get(r.key) ?? 0] ?? [];
+        return `${mark}   ${c.green(`+ ${r.label}`)} ${here ? c.bold(`‹ ${what} ›`) : what}`;
+      }
+      case 'open':
+        return `${mark}   ${here ? c.bold(r.label) : r.label} ${c.dim('▸')}`;
+      default:
+        return '';
+    }
+  }
+
+  function legend(r) {
+    const nav = ['↑↓', 'choose'];
+    const out = stack.length > 1 ? ['esc', 'back'] : ['esc', 'close'];
+    const extra = signIn ? [['s', 'sign in']] : [];
+    if (editing) return keys(['type', ''], ['enter', 'keep'], ['esc', 'cancel']);
+    if (!r) return keys(out);
+    if (r.kind === 'choice') return keys(nav, ['←→', 'change'], ...(risky(r, valueOf(r)) ? [['enter', 'keep']] : []), ...extra, out);
+    if (r.kind === 'number') return keys(nav, ['←→', 'change'], ['0-9', 'type'], ...extra, out);
+    if (r.kind === 'text') return keys(nav, ['enter', r.secret ? 'paste a new one' : 'edit'], ...extra, out);
+    if (r.kind === 'action') return keys(nav, ['enter', confirm === r.key ? 'again to be sure' : 'do it'], ...extra, out);
+    if (r.kind === 'pick') return keys(nav, ['←→', 'which'], ['enter', 'add it'], ...extra, out);
+    return keys(nav, ['enter', 'open'], ...extra, out);
+  }
+
   return {
-    height: () => (view ? Math.min(items().length, ROWS) : 1) + 3,
+    height: () => (view ? Math.min(rows().length, ROWS) : 1) + 3,
     lines(w) {
-      const out = [title('Settings', 'kept as you change them · the app’s Settings window has the rest')];
+      const where = stack.length > 1 ? `Settings › ${view?.title ?? '…'}` : 'Settings';
+      const out = [title(where, 'kept as you change them')];
       if (!view) {
-        out.push(error ? c.red(error) : c.dim('Asking the office…'), '', keys(['esc', 'close']));
+        out.push(error ? c.red(error) : c.dim('Asking the office…'), '', keys(stack.length > 1 ? ['esc', 'back'] : ['esc', 'close']));
         return out.map((l) => fit(l, w));
       }
-      const list = items();
-      if (!choosable(list[at] ?? {})) moveTo(1);
-      const { top, items: shown } = slice(list, at, ROWS);
-      shown.forEach((it, i) => {
-        const here = top + i === at;
-        const mark = here ? c.cyan('›') : ' ';
-        if (it.head) return out.push(`  ${c.bold(it.head)}`);
-        if (it.engine) return out.push(`    ${it.engine.line}${it.engine.default ? c.dim('  (new hires)') : ''}`);
-        if (it.quick) {
-          const q = it.quick;
-          const text = busy === q.runner ? `… ${q.label}` : q.has ? `↻ ${q.label}: bring its models up to date` : `+ ${q.label}`;
-          return out.push(`${mark}   ${here ? c.bold(c.green(text)) : c.green(text)}`);
-        }
-        const r = it.row;
-        const v = valueOf(r);
-        const shownValue = here ? c.bold(`‹ ${labelOf(r, v)} ›`) : labelOf(r, v);
-        out.push(`${mark}   ${pad(c.dim(r.label), 22)} ${shownValue}${pending.has(r.key) ? c.yellow(' •') : ''}`);
-      });
+      const list = rows();
+      if (!choosable(list[at])) moveTo(1);
+      const { top, items } = slice(list, at, ROWS);
+      items.forEach((r, i) => out.push(rowLine(r, top + i === at)));
       const sel = list[at];
-      out.push(flash || c.dim(sel?.row?.hint ?? (sel?.quick ? 'Uses the one signed in on this computer, on its plan, with every model it offers.' : '')));
-      out.push(sel?.quick ? keys(['↑↓', 'choose'], ['enter', sel.quick.has ? 'update' : 'add'], ...(signIn ? [['s', 'sign in']] : []), ['esc', 'close']) : keys(['↑↓', 'choose'], ['←→', 'change'], ['enter', 'keep'], ['esc', 'close']));
+      out.push(flash || (confirm && sel?.key === confirm ? c.yellow(sel.confirm) : c.dim(sel?.hint ?? '')));
+      out.push(legend(sel));
       return out.map((l) => fit(l, w));
     },
     key(str, key = {}) {
       const k = key.name;
-      if (k === 'escape' || (key.ctrl && k === 'c') || k === 'f6' || k === 'q') return ui.close();
-      if (!view) return;
-      flash = '';
-      const sel = items()[at];
-      if (k === 'up' || k === 'k' || (k === 'tab' && key.shift)) moveTo(-1);
-      else if (k === 'down' || k === 'j' || k === 'tab') moveTo(1);
-      else if (k === 's' && signIn) void signInTo(signIn);
-      else if (sel?.quick && (k === 'return' || k === 'space')) void add(sel.quick);
-      else if (sel?.row && (k === 'left' || k === 'h')) step(sel.row, -1);
-      else if (sel?.row && (k === 'right' || k === 'l' || k === 'space')) step(sel.row, 1);
-      else if (sel?.row && k === 'return') {
-        // Enter keeps what's picked now, full access included
-        const v = valueOf(sel.row);
-        if (risky(sel.row.key, v)) {
-          pending.delete(sel.row.key);
-          ui.office
-            .call('settings.set', { key: sel.row.key, value: v })
-            .then((nv) => {
-              view = nv;
-              flash = c.yellow('Full access is on: nothing is asked.');
-              ui.refresh();
-            })
-            .catch((e) => {
-              flash = c.red(e.message);
-              ui.refresh();
-            });
-        }
+      if (key.ctrl && k === 'c') return ui.close();
+      const sel = rows()[at];
+      // typing into a row
+      if (editing) {
+        if (k === 'escape') editing = null;
+        else if (k === 'return') {
+          const { key: rk, buf, number } = editing;
+          editing = null;
+          void set(rk, number ? (buf.trim() === '' ? null : Number(buf)) : buf);
+          flash = c.dim('Saving…');
+        } else if (k === 'backspace') editing.buf = editing.buf.slice(0, -1);
+        else if (str && !key.ctrl && !key.meta && str >= ' ') editing.buf += str.replace(/[\r\n]+/g, ' ');
+        return ui.refresh();
+      }
+      if (k === 'escape' || k === 'f6') {
+        if (k === 'escape' && stack.length > 1) return back();
         send();
+        return ui.close();
+      }
+      if (!view) return;
+      // while something's being done, moving still works; doing more waits
+      if (busy && !['up', 'down', 'tab', 'pageup', 'pagedown'].includes(k)) return;
+      if (!busy) flash = '';
+      const was = confirm;
+      if (k !== 'return') confirm = null;
+      if (k === 'up' || (k === 'tab' && key.shift)) moveTo(-1);
+      else if (k === 'down' || k === 'tab') moveTo(1);
+      else if (k === 'pageup') for (let i = 0; i < ROWS; i++) moveTo(-1);
+      else if (k === 'pagedown') for (let i = 0; i < ROWS; i++) moveTo(1);
+      else if (str === 's' && signIn) void doSignIn();
+      else if (sel && (k === 'left' || k === 'right')) step(sel, k === 'left' ? -1 : 1);
+      else if (sel?.kind === 'number' && str && /^[0-9.]$/.test(str)) editing = { key: sel.key, buf: str, number: true };
+      else if (k === 'return' || k === 'space') {
+        if (!sel) return;
+        if (sel.kind === 'choice') {
+          if (k === 'space') step(sel, 1);
+          else if (pending.has(sel.key)) {
+            const v = pending.get(sel.key);
+            pending.delete(sel.key);
+            void set(sel.key, v);
+          }
+        } else if (sel.kind === 'number' && k === 'return') editing = { key: sel.key, buf: '', number: true };
+        else if (sel.kind === 'text' && k === 'return') editing = { key: sel.key, buf: sel.secret ? '' : sel.value ?? '' };
+        else if (sel.kind === 'open') open(sel.page);
+        else if (sel.kind === 'pick') void act(sel.action, sel.options[picks.get(sel.key) ?? 0]?.[0]);
+        else if (sel.kind === 'action') {
+          if (sel.confirm && was !== sel.key) confirm = sel.key;
+          else void act(sel.key);
+        }
       }
       ui.refresh();
     },
-    /** Closing sends what was picked (full access only with Enter). */
+    /** Closing sends what was stepped to (a risky choice only with Enter). */
     done: send,
   };
 }

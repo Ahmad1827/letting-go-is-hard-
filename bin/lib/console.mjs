@@ -40,7 +40,8 @@ ${c.bold('Teams')}
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
-  F6 or /settings  + GPT or + Gemini in one key, new hires' engine and model, approvals, pace…
+  F6 or /settings  every setting: engines and accounts (+ GPT, + Gemini, another account, API keys),
+                   new hires, approvals, theme, pace and usage, the terminal, closing
 ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
