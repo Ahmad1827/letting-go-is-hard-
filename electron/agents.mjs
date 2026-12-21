@@ -22,6 +22,7 @@ import { createCodexRunner } from './runners/codex.mjs';
 import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
 import { accountHome } from './runners/shared.mjs';
 import { resumeCommand } from './resume.mjs';
+import { ASK_MAX_S, SERVER as OFFICE, startTalk } from './talk.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
@@ -297,6 +298,35 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
   const emit = (id, msg) => getWindow()?.webContents.send('agent:msg', id, msg);
 
   /**
+   * The office's own tools for talking to colleagues (electron/talk.mjs): each
+   * call is carried out by the office (src/agents/real.ts) and its answer goes
+   * back to the agent that called.
+   */
+  const calls = new Map();
+  let callSeq = 0;
+  const talk = startTalk((agentId, tool, args) => {
+    const win = getWindow();
+    if (!win) return Promise.reject(new Error('The office is closing.'));
+    const cid = ++callSeq;
+    return new Promise((resolve, reject) => {
+      calls.set(cid, { resolve, reject });
+      win.webContents.send('agent:tool', cid, agentId, tool, args);
+    });
+  });
+  ipcMain.on('agent:tool:reply', (_e, cid, ok, text) => {
+    const c = calls.get(cid);
+    if (!c) return;
+    calls.delete(cid);
+    if (ok) c.resolve(text);
+    else c.reject(new Error(text));
+  });
+  /** An agent's way to the office's tools, for the harness it runs in; null if the server didn't start. */
+  const officeFor = (id) => {
+    const url = talk.urlFor(id);
+    return url ? { name: OFFICE, url } : null;
+  };
+
+  /**
    * Tell the owner once (not once per agent) that Claude Code needs them to sign
    * in again, and offer to do it for them: "Sign in" runs Claude Code's own login,
    * which opens the browser, and once they've approved it there everyone who was
@@ -470,9 +500,12 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
       return;
     }
     // Codex, Antigravity or Gemini CLI: their own harness, told the same things (skills are Claude Code's, so they're left out)
+    // the office's own tools go to everyone, lean or not: talking to colleagues is how they work together
+    // (the server is up long before anyone starts: it starts with the app)
+    const office = officeFor(id);
     if (eng.runner) {
       const brief = lean ? system : [system, pcBrief(), screenBrief(), appsBrief()].filter(Boolean).join('\n\n');
-      return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents }, eng, launchOf(eng, id));
+      return runners[eng.runner].start(id, { cwd: dir, model, system: brief, prompt, mode, resume, lean, effort, noMcp, noSubagents, office }, eng, launchOf(eng, id));
     }
     // messages sent while the skills are being looked up wait here until the process exists
     // cost: what this run has cost so far (Claude Code counts it per run); byModel: Claude Code's own count, to tell what's new
@@ -488,8 +521,10 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     // lean, or the pace leaves them out: none of the owner's MCP servers (their instructions and tools go with every step)
     if (lean || noMcp) args.push('--strict-mcp-config');
     args.push('--disallowedTools', [...NOT_HERE, ...(lean ? LEAN_OFF : noSubagents ? SUBAGENTS : [])].join(','), '--append-system-prompt', brief);
+    // the office's tools: never asked about, and an ask may wait minutes for its answer
+    if (office) args.push('--mcp-config', JSON.stringify({ mcpServers: { [office.name]: { type: 'http', url: office.url } } }), '--allowedTools', `mcp__${office.name}`);
     const launch = launchOf(eng, id);
-    const env = exact && model ? { ...launch.env, ...EXACT(model) } : launch.env;
+    const env = { ...launch.env, ...(exact && model ? EXACT(model) : {}), ...(office ? { MCP_TOOL_TIMEOUT: String((ASK_MAX_S + 60) * 1000) } : {}) };
     const p = spawn(launch.file, [...launch.pre, ...args], { cwd: dir, env, windowsHide: true });
     entry.p = p;
     // text pieces are gathered for a moment and sent together; anything else sends them first, so order holds

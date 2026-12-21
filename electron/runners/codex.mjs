@@ -39,11 +39,15 @@ function policyFor(mode) {
 }
 
 /** Codex's config for the owner's MCP servers. */
-function mcpConfig(cwd) {
+function mcpConfig(cwd, office, own = true) {
   const out = {};
-  for (const s of mcpServers(cwd)) {
-    out[s.name] = s.url ? { url: s.url, http_headers: s.headers } : { command: s.command, args: s.args, env: s.env };
+  if (own) {
+    for (const s of mcpServers(cwd)) {
+      out[s.name] = s.url ? { url: s.url, http_headers: s.headers } : { command: s.command, args: s.args, env: s.env };
+    }
   }
+  // the office's own tools (electron/talk.mjs): an ask may wait minutes for its answer
+  if (office) out[office.name] = { url: office.url, tool_timeout_sec: 900 };
   return out;
 }
 
@@ -205,7 +209,7 @@ export function createCodexRunner({ emit, hooks }) {
         ...(e.model ? { model: e.model } : {}),
         ...e.policy,
         developerInstructions: cfg.system,
-        config: cfg.lean || cfg.noMcp ? {} : { mcp_servers: mcpConfig(cfg.cwd) },
+        config: { mcp_servers: mcpConfig(cfg.cwd, cfg.office, !(cfg.lean || cfg.noMcp)) },
       };
       let res;
       if (cfg.resume) {

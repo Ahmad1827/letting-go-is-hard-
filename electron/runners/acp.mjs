@@ -148,7 +148,9 @@ export function createAcpRunner(flavor, { emit, hooks }) {
       await e.conn.call('initialize', CLIENT, 60_000);
       const method = flavor.authMethod(eng);
       if (method) await e.conn.call('authenticate', { methodId: method }, 60_000);
-      const servers = cfg.lean || cfg.noMcp ? [] : mcpFor(cfg.cwd);
+      // the office's own tools (electron/talk.mjs) go to everyone, lean or not
+      const office = cfg.office ? [{ type: 'http', name: cfg.office.name, url: cfg.office.url, headers: [] }] : [];
+      const servers = [...(cfg.lean || cfg.noMcp ? [] : mcpFor(cfg.cwd)), ...office];
       const meta = flavor.instructions === 'meta' ? flavor.meta(cfg.system) : {};
       if (cfg.resume) {
         e.loading = true;

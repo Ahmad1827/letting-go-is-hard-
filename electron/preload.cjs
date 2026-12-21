@@ -100,5 +100,7 @@ contextBridge.exposeInMainWorld('office', {
     resume: (engine, session, model) => ipcRenderer.invoke('agent:resume', engine, session, model),
     install: (engine, plugin) => ipcRenderer.invoke('skills:install', engine, plugin),
     onMessage: (cb) => ipcRenderer.on('agent:msg', (_e, id, msg) => cb(id, msg)),
+    onTool: (cb) => ipcRenderer.on('agent:tool', (_e, cid, id, tool, args) => cb(cid, id, tool, args)),
+    toolReply: (cid, ok, text) => ipcRenderer.send('agent:tool:reply', cid, ok, text),
   },
 });
