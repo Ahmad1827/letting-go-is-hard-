@@ -81,6 +81,15 @@ export function termLine(e, { full = false, indent = '' } = {}) {
 }
 
 /** Who's doing what, as a table. */
+/**
+ * Someone's model: the one picked for them, or with none picked the one that
+ * last answered; one that answered instead of the picked one stands out.
+ */
+export function modelText(a, name = a.model) {
+  if (a.wrongModel) return c.red(`⚠ ${a.wrongModel} answered, not ${name}`);
+  return a.model ? name : a.answeredBy ? `default (${a.answeredBy})` : '';
+}
+
 export function statusTable(s) {
   const out = [];
   if (!s.agents.length) out.push(c.dim('Nobody works here yet: `lgih hire` brings someone in.'));
@@ -89,7 +98,8 @@ export function statusTable(s) {
     const paint = ACTIVITY[a.activity] ?? ((x) => x);
     const where = [a.project, a.branch && a.branch !== a.project ? a.branch : null].filter(Boolean).join(' @ ');
     const team = a.team ? c.dim(` ${a.role === 'manager' ? '★' : '·'} ${a.team}`) : '';
-    const head = `${who(a.name.padEnd(8))} ${paint(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${a.model}` : ''}`)}${team}`;
+    const model = modelText(a);
+    const head = `${who(a.name.padEnd(8))} ${paint(a.doing.padEnd(18))} ${c.dim(`${a.harness}${model ? ' · ' : ''}`)}${a.wrongModel ? model : c.dim(model)}${team}`;
     out.push(head);
     const what = a.task || a.detail;
     if (what) out.push(`         ${clip(what, w - 12)}`);

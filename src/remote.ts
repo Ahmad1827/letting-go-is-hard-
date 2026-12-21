@@ -83,6 +83,9 @@ function summary(a: AgentView) {
     engineId: a.status.engine,
     harness: eng ? harnessName(eng) : 'Claude Code',
     model: a.model,
+    /** The model that last answered, and one that answered instead of the picked one. */
+    answeredBy: a.status.answeredBy ?? null,
+    wrongModel: a.status.wrongModel ?? null,
     skills: a.skills,
     ideas: a.status.ideas,
     team: team?.name ?? null,
@@ -421,7 +424,7 @@ if (remote) {
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
     if (!usageTimer) usageTimer = window.setTimeout(sendUsage, 800);
-    const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine, a.model, a.skills, a.status.ideas]));
+    const now = JSON.stringify(views.map((a) => [a.id, a.activity, a.detail, a.task, a.status.phase, a.status.project, a.team, a.role, a.status.engine, a.model, a.skills, a.status.ideas, a.status.answeredBy, a.status.wrongModel]));
     if (now === last) return;
     last = now;
     remote.event('agents', agents.map(summary));

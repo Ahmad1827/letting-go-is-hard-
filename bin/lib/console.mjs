@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { HOME, Said } from './client.mjs';
 import { folderHere, pickFree, parse, run, words } from './commands.mjs';
-import { c, needsYou, resumeLines, who } from './render.mjs';
+import { c, modelText, needsYou, resumeLines, who } from './render.mjs';
 import { peoplePanel, skillsPanel } from './panels.mjs';
 import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
@@ -412,7 +412,10 @@ function peopleLines(s, engines) {
   const modelName = (a) => engines.find((e) => e.id === a.engineId)?.labels?.[a.model] || a.model;
   const out = [];
   if (!s.agents.length) out.push(c.dim('Nobody works here yet: F2 (or /hire) brings someone in.'));
-  for (const a of s.agents) out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${a.model ? ` · ${modelName(a)}` : ''}${a.team ? ` · ${a.team}` : ''}`)}`);
+  for (const a of s.agents) {
+    const model = modelText(a, modelName(a));
+    out.push(`${who(a.name.padEnd(8))} ${c.dim(a.doing.padEnd(18))} ${c.dim(`${a.harness}${model ? ' · ' : ''}`)}${a.wrongModel ? model : c.dim(model)}${c.dim(a.team ? ` · ${a.team}` : '')}`);
+  }
   out.push(...needsYou(s));
   return out.join('\n');
 }
