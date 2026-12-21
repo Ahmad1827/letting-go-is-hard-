@@ -1288,6 +1288,8 @@ export class RealCrew implements Crew {
       ideas: s.ideas,
       frugal: s.frugal,
       pitch: s.phase === 'queued' && s.idea && !s.orders ? s.idea : null,
+      session: s.session,
+      ranOn: s.lastModel ?? s.model,
     };
   }
 

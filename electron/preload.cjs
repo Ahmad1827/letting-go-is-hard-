@@ -97,6 +97,7 @@ contextBridge.exposeInMainWorld('office', {
     stop: (id) => ipcRenderer.send('agent:stop', id),
     answer: (id, requestId, allow, input, message) => ipcRenderer.send('agent:answer', id, requestId, allow, input, message),
     prepareWork: (req) => ipcRenderer.invoke('work:prepare', req),
+    resume: (engine, session, model) => ipcRenderer.invoke('agent:resume', engine, session, model),
     install: (engine, plugin) => ipcRenderer.invoke('skills:install', engine, plugin),
     onMessage: (cb) => ipcRenderer.on('agent:msg', (_e, id, msg) => cb(id, msg)),
   },

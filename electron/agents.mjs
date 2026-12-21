@@ -21,6 +21,7 @@ import { keyOf } from './keys.mjs';
 import { createCodexRunner } from './runners/codex.mjs';
 import { createAntigravityRunner, signInAntigravity } from './runners/antigravity.mjs';
 import { accountHome } from './runners/shared.mjs';
+import { resumeCommand } from './resume.mjs';
 import { createGeminiRunner, signInGemini } from './runners/gemini.mjs';
 
 /**
@@ -673,6 +674,8 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     });
   });
   ipcMain.handle('work:prepare', (_e, req) => prepareWork(req));
+  // how to pick someone's conversation up yourself, in a terminal
+  ipcMain.handle('agent:resume', (_e, engineId, session, model) => resumeCommand(engineId, session, model));
   ipcMain.handle('skills:list', async (_e, engineId) => {
     const eng = engine(engineId);
     // Claude Code's skills and plugins: another harness has its own

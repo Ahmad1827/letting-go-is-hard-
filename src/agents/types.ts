@@ -284,6 +284,10 @@ export interface AgentStatus {
   frugal?: boolean;
   /** The idea they're waiting to pitch, shown in their terminal to answer there. */
   pitch?: Idea | null;
+  /** Their conversation, to pick up in a terminal (see electron/resume.mjs). */
+  session?: { id: string; cwd: string } | null;
+  /** The model they last ran on ('' for the engine's own default). */
+  ranOn?: string;
 }
 
 /** One line of an agent's terminal, shown the way Claude Code shows it. */

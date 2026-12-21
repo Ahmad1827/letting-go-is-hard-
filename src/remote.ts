@@ -156,6 +156,14 @@ function next<T>(event: string, pick: (...args: never[]) => T | undefined, ms: n
   });
 }
 
+/** How to pick someone's conversation up yourself in a terminal (electron/resume.mjs), or why there's no way to. */
+type Resume = { command: string; note?: string };
+async function resumeOf(a: AgentView): Promise<Resume> {
+  const office = (window as { office?: { agents?: { resume?(engine: string, session: unknown, model: string): Promise<Resume> } } }).office;
+  if (!a.status.session) return { command: '', note: 'They have no conversation yet.' };
+  return (await office?.agents?.resume?.(a.status.engine, a.status.session, a.status.ranOn ?? a.model ?? '')) ?? { command: '', note: 'The office can’t say.' };
+}
+
 // ---------------------------------------------------------------- what the terminal can ask
 
 type Params = Record<string, unknown>;
@@ -196,25 +204,38 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     return { agent: id, name: nameOf(id) };
   },
 
-  fire(p) {
-    const a = agentOf(p.agent);
-    bus.emit('agent:fire', a.id);
-    return { agent: a.id, name: a.name };
+  /** How to pick someone's conversation up yourself; everyone's, without a name. */
+  async resume(p) {
+    const list = p.agent ? [agentOf(p.agent)] : agents.filter((a) => a.status.session);
+    return Promise.all(list.map(async (a) => ({ agent: a.id, name: a.name, ...(await resumeOf(a)) })));
   },
-  hold(p) {
+
+  /** Let someone go: the command to pick their conversation up comes back, since the office forgets it. */
+  async fire(p) {
     const a = agentOf(p.agent);
+    const resume = await resumeOf(a);
+    bus.emit('agent:fire', a.id);
+    return { agent: a.id, name: a.name, resume };
+  },
+  /**
+   * Put someone on hold. `self`: the owner is picking their conversation up in
+   * a terminal, so the office stays out of it until they're reopened.
+   */
+  async hold(p) {
+    const a = agentOf(p.agent);
+    const resume = await resumeOf(a);
     bus.emit('agent:hold', { id: a.id, on: true, why: p.why ? String(p.why) : undefined });
-    return { agent: a.id, name: a.name };
+    return { agent: a.id, name: a.name, resume };
   },
   reopen(p) {
     const a = agentOf(p.agent);
     bus.emit('agent:hold', { id: a.id, on: false });
     return { agent: a.id, name: a.name };
   },
-  stop(p) {
+  async stop(p) {
     const a = agentOf(p.agent);
     bus.emit('agent:stop', a.id);
-    return { agent: a.id, name: a.name };
+    return { agent: a.id, name: a.name, resume: await resumeOf(a) };
   },
 
   /** Yes or no to what someone is waiting on you for (running something, or a plugin). */
