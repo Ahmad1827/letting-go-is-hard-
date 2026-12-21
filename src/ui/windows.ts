@@ -7,7 +7,7 @@ import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
 import { briefForm, handoffBridge } from './paste';
-import { accountsOf, applyTiers, engineLine, HARNESSES, quickAdd as addOnPlan, quickSignIn } from './quickadd';
+import { accountsOf, applyTiers, cancelSignIn, engineLine, HARNESSES, onSignInLine, quickAdd as addOnPlan, quickSignIn, type Account } from './quickadd';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -26,7 +26,7 @@ type Bridge = {
     models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
     setKey(id: string, key: string): Promise<KeyInfo>;
     keyInfo(ids: string[]): Promise<Record<string, KeyInfo>>;
-    signIn(e: EngineConfig): Promise<{ ok: boolean; error?: string }>;
+    signIn(e: EngineConfig, opts?: { device?: boolean }): Promise<{ ok: boolean; error?: string }>;
   };
   terminal?: {
     status(): Promise<{ cli: CliStatus; tools: Record<string, boolean | null> }>;
@@ -36,6 +36,21 @@ type Bridge = {
 };
 interface CliStatus { installed: boolean; path: string; onPath: boolean; version: string | null }
 const office = () => (window as { office?: Bridge }).office;
+/** A line a sign-in printed, its web addresses as links. */
+function lineOf(line: string) {
+  const p = el('div');
+  let at = 0;
+  for (const m of line.matchAll(/https?:\/\/\S+/g)) {
+    p.append(line.slice(at, m.index));
+    const a = el('a', undefined, m[0]);
+    a.href = m[0];
+    a.target = '_blank';
+    p.append(a);
+    at = (m.index ?? 0) + m[0].length;
+  }
+  p.append(line.slice(at));
+  return p;
+}
 
 /** "Ollama (this computer)" is Ollama; "Other (OpenAI-compatible)" is OpenAI-compatible. */
 const shortName = (p: Preset) => (p.id === 'custom' ? 'OpenAI-compatible' : p.name.replace(/ \(.*\)$/, ''));
@@ -115,18 +130,43 @@ function initSettings() {
       }
       parts.push(el('label', undefined, 'Login'), radios);
       const signed = el('span', 'hint');
-      const signIn = el('button', undefined, 'Sign in');
-      signIn.type = 'button';
-      signIn.onclick = async () => {
+      // what the sign-in prints as it goes: the page to open (a link), a code to type
+      const said = el('div', 'hint sign-in-lines');
+      const cancel = el('button', undefined, 'Cancel');
+      cancel.type = 'button';
+      cancel.hidden = true;
+      cancel.onclick = () => void cancelSignIn();
+      const start = async (device: boolean) => {
         const b = office()?.engines;
         if (!b) return void (signed.textContent = 'Only in the desktop app.');
-        signed.textContent = 'Your browser opens: approve it there...';
-        const r = await b.signIn(eng);
-        signed.textContent = r?.ok ? 'Signed in. Test checks it works.' : `Signing in didn't finish${r?.error ? `: ${r.error}` : ''}. Click again to retry.`;
-        if (r?.ok) readEmails();
+        signed.textContent = device ? 'Open the page below in any browser and type the code…' : 'Your browser opens: approve it there (or open the page below)…';
+        said.replaceChildren();
+        cancel.hidden = false;
+        const stop = onSignInLine((id, line) => id === eng.id && said.append(lineOf(line)));
+        const r = await b.signIn(eng, { device });
+        stop();
+        cancel.hidden = true;
+        signed.textContent = r?.ok ? 'Signed in. Test checks it works.' : r?.error === 'cancelled' ? 'Cancelled.' : `Signing in didn't finish${r?.error ? `: ${r.error}` : ''}. Click again to retry.`;
+        if (r?.ok) {
+          said.replaceChildren();
+          readEmails();
+        }
       };
+      const signIn = el('button', undefined, 'Sign in');
+      signIn.type = 'button';
+      signIn.onclick = () => void start(false);
       const row = el('div', 'buttons');
-      row.append(signIn, signed);
+      row.append(signIn);
+      // Codex can sign in with a code instead, from any browser on any computer
+      if (eng.runner === 'codex') {
+        const code = el('button', undefined, 'Sign in with a code');
+        code.type = 'button';
+        code.title = 'When the browser sign-in doesn’t come back: open the page shown in any browser and type the code';
+        code.onclick = () => void start(true);
+        row.append(code);
+      }
+      row.append(cancel, signed);
+      parts.push(said);
       parts.push(row, el('p', 'hint', `${what.signIn}${eng.ownLogin ? ' Its own login is kept by the app for this engine only: sign in there with the other account. Its usage is watched and paced on its own.' : ''}`));
       return parts;
     };
@@ -401,7 +441,7 @@ function initSettings() {
       );
     };
     /** The email each engine is signed in with, read when the window opens and again after a sign-in. */
-    let emails: Record<string, string | null> = {};
+    let emails: Record<string, Account> = {};
     const readEmails = () =>
       void accountsOf(draft.engines).then((got) => {
         emails = got;
@@ -481,8 +521,10 @@ function initSettings() {
           signIn.type = 'button';
           signIn.onclick = async () => {
             quickStatus.className = 'hint';
-            quickStatus.replaceChildren('Your browser opens a sign-in page: approve it there…');
+            quickStatus.replaceChildren('Your browser opens a sign-in page: approve it there (or open the page below)…');
+            const stop = onSignInLine((_id, line) => quickStatus.append(lineOf(line)));
             const s = await quickSignIn(draft.engines, runner);
+            stop();
             if (s.ok) return void quickAdd(runner, label, button);
             quickStatus.className = 'hint error';
             quickStatus.replaceChildren(`Signing in didn't finish${s.error ? `: ${s.error}` : ''}. Click again to retry.`);
