@@ -2,7 +2,7 @@
 // the PATH, and its MCP server (`lgih mcp`) added to the agents in your own
 // terminal (Claude Code, Codex, Antigravity) with their own `mcp add` commands.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
@@ -26,7 +26,11 @@ function copyFiles(from, to) {
     const src = path.join(from, name);
     const dst = path.join(to, name);
     if (statSync(src).isDirectory()) copyFiles(src, dst);
-    else writeFileSync(dst, readFileSync(src));
+    else {
+      // whole or not at all: an lgih starting meanwhile never reads half a file
+      writeFileSync(`${dst}.new`, readFileSync(src));
+      renameSync(`${dst}.new`, dst);
+    }
   }
 }
 
@@ -87,6 +91,7 @@ function writeAppLaunch() {
 /** Put lgih on the PATH (or bring it up to this app's version). */
 export function installCli() {
   copyFiles(SOURCE, HOME_BIN);
+  // last: an lgih that started before sees the new version only once every file is in place (bin/lgih.mjs runs again then)
   writeFileSync(path.join(HOME_BIN, 'version.json'), JSON.stringify({ version: app.getVersion() }));
   writeAppLaunch();
   mkdirSync(path.dirname(SHIM), { recursive: true });
