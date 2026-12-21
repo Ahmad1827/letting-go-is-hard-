@@ -1,7 +1,7 @@
 // `lgih` on its own: the office in your terminal. Everyone's work streams past
 // above where you type, in their own colours and kept short (what they say, one
 // line of steps, errors); a status bar sits at the bottom, F2 opens People
-// (engines, models, hiring) and F3 Skills. What you type goes to them:
+// (engines, models, hiring), F3 Skills and F6 Settings. What you type goes to them:
 //   @dana fix the login bug        to Dana (or to a team, by its name)
 //   @dana @rick look at this        to both
 //   just text                       to whoever you last talked to (/to changes it)
@@ -13,7 +13,7 @@ import { PassThrough } from 'node:stream';
 import { HOME, Said } from './client.mjs';
 import { folderHere, pickFree, parse, run, words } from './commands.mjs';
 import { c, modelText, needsYou, resumeLines, who } from './render.mjs';
-import { newTeamPanel, peoplePanel, skillsPanel } from './panels.mjs';
+import { newTeamPanel, peoplePanel, settingsPanel, skillsPanel } from './panels.mjs';
 import { createBand } from './tiles.mjs';
 import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
@@ -40,6 +40,7 @@ ${c.bold('Teams')}
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
+  F6 or /settings  + GPT or + Gemini in one key, new hires' engine and model, approvals, pace…
 ${c.bold('Deciding')}
   /approve [agent]   /deny [agent]   /answer <agent> <answer>   /pitch [approve|reject|instead ...]
 ${c.bold('People')}
@@ -53,7 +54,7 @@ ${c.bold('People')}
 const ALIAS = { teams: 'team', go: 'view' };
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more', 'view'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'settings', 'more', 'view'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'warm', 'show', 'tell', 'resume'];
 
 export async function startConsole(office) {
@@ -233,6 +234,8 @@ export async function startConsole(office) {
     },
     print,
     refresh: () => screen.refresh(),
+    /** The engines again (one was just added): People and the new-team panel offer it. */
+    reload: loadEngines,
     talkTo(name) {
       target = name;
     },
@@ -260,6 +263,9 @@ export async function startConsole(office) {
   function openPeople() {
     void loadEngines().then(() => screen.refresh());
     open(peoplePanel(ui));
+  }
+  function openSettings() {
+    open(settingsPanel(ui));
   }
   /** Skills for someone: who's named, or who you're talking to, or the only one; otherwise pick in People. */
   function openSkills(name) {
@@ -326,7 +332,7 @@ export async function startConsole(office) {
   screen.start();
   // clicks on the tiles come to the console (shift+drag still selects text in most terminals)
   mouse(true);
-  print(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
+  print(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · F6 settings · /help · Ctrl+D to leave`)}`);
   print(peopleLines(first, engines));
   redraw();
 
@@ -341,6 +347,7 @@ export async function startConsole(office) {
       if (key?.name === 'f3') return openSkills();
       if (key?.name === 'f4') return void step(key.shift ? -1 : 1);
       if (key?.name === 'f5') return openNewTeam();
+      if (key?.name === 'f6') return openSettings();
       // alt+1..9: that tile
       if (key?.meta && /^[1-9]$/.test(key.name ?? str ?? '')) return void pick(Number(key.name ?? str) - 1);
       if (key?.ctrl && key.name === 'o') return showMore();
@@ -485,6 +492,8 @@ export async function startConsole(office) {
           return openPeople();
         case 'skills':
           return openSkills(rest[0]);
+        case 'settings':
+          return openSettings();
         case 'to': {
           if (!rest[0]) {
             target = null;
@@ -658,7 +667,7 @@ function statusBar(st, w) {
   if (st.autoApprove) parts.push(c.dim('auto-approve'));
   if (st.shipped) parts.push(c.dim(`✔ ${st.shipped} shipped`));
   const left = ` ${parts.join(c.dim(' · '))}`;
-  const right = `${c.dim('F2 people · F3 skills · /help')} `;
+  const right = `${c.dim('F2 people · F3 skills · F6 settings · /help')} `;
   const gap = w - visible(left) - visible(right);
   const line = gap >= 2 ? `${left}${' '.repeat(gap)}${right}` : fit(left, w);
   // a strip of its own: a darker background, kept under every colour change

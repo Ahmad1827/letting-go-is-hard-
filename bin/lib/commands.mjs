@@ -40,6 +40,7 @@ ${c.bold('People')}
                                    (everyone's, without a name)
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
+  lgih engines add gpt|gemini      GPT (Codex) or Gemini (Antigravity), signed in on this computer, with every model
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
   lgih auto on|off                 approve everything they ask for by themselves (let go)
   lgih warm on|off [--minutes 55] [--hours 12]
@@ -244,6 +245,18 @@ export async function run(office, cmd, rest, flags, print = console.log) {
       return out(flags, s.teams, s.teams.length ? s.teams.map((t) => `${c.bold(t.name)}: ${who(t.manager)} leads ${t.workers.map(who).join(', ')}`).join('\n') : c.dim('No teams. lgih team new <name> --manager <agent> --workers <a,b>'));
     }
     case 'engines': {
+      if (rest[0] === 'add') {
+        const which = String(rest[1] ?? '').toLowerCase();
+        const runner = /^(gpt|codex|openai|chatgpt)$/.test(which) ? 'codex' : /^(gemini|antigravity|agy|google)$/.test(which) ? 'antigravity' : null;
+        if (!runner) throw new Said('lgih engines add gpt (Codex) or lgih engines add gemini (Antigravity)');
+        let r = await call('engines.add', { runner });
+        if (!r.ok && r.why === 'signin') {
+          print(c.dim(`${r.text} A sign-in page opens in your browser: approve it there…`));
+          if ((await call('engines.signin', { runner })).ok) r = await call('engines.add', { runner });
+        }
+        if (!r.ok) throw new Said(r.text);
+        return out(flags, r, `${c.green('✓')} ${r.engine} ${r.added ? 'is added' : 'is up to date'}: ${r.models.join(', ')}`);
+      }
       const list = await call('engines');
       return out(flags, list, list.map((e) => `${c.bold(e.name)}${e.default ? c.green(' (new hires)') : ''} ${c.dim(`${e.harness} · id ${e.id}${e.models.length ? ` · ${e.models.join(', ')}` : ''}`)}`).join('\n'));
     }
