@@ -33,6 +33,21 @@ const office = {
   pacer: null,
   projectsRoot: home,
 };
+office.settings = {
+  engines: [{ id: 'claude', line: 'Claude Code · your Claude plan · 4 models', runner: null, default: true }],
+  rows: [
+    { key: 'approvals', label: 'Approvals', value: 'auto', options: [['auto', 'auto mode'], ['ask', 'ask me first'], ['full', 'full access']] },
+    { key: 'pitches', label: 'Before they start', value: false, options: [[false, 'they start straight away'], [true, 'it waits for my OK']] },
+  ],
+};
+const settingsNow = () => ({
+  engines: office.settings.engines,
+  quick: [
+    { runner: 'codex', label: 'GPT (Codex)', has: office.settings.engines.some((e) => e.runner === 'codex') },
+    { runner: 'antigravity', label: 'Gemini (Antigravity)', has: false },
+  ],
+  rows: office.settings.rows.map((r) => ({ ...r })),
+});
 const heard = [];
 const clients = new Set();
 const emit = (event, data) => {
@@ -112,6 +127,28 @@ const METHODS = {
     { id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5' }, skills: true },
     { id: 'codex', name: 'Codex', harness: 'Codex', default: false, models: ['gpt-5.5', 'gpt-5.5-mini'], labels: {}, skills: false },
   ],
+  // settings as the office describes them (src/remote.ts settingsView): Codex isn't signed in until engines.signin
+  settings: () => settingsNow(),
+  'settings.set': ({ key, value }) => {
+    heard.push({ setting: key, value });
+    const r = office.settings.rows.find((x) => x.key === key);
+    if (!r) throw new Error(`No setting called “${key}” here.`);
+    r.value = value;
+    return settingsNow();
+  },
+  'engines.add': ({ runner }) => {
+    heard.push({ add: runner });
+    if (runner === 'codex' && !office.signedIn) return { ok: false, why: 'signin', text: 'Codex isn’t signed in.' };
+    if (runner === 'antigravity') return { ok: false, why: 'missing', text: 'Antigravity isn’t installed on this computer.' };
+    const had = office.settings.engines.some((e) => e.runner === runner);
+    if (!had) office.settings.engines.push({ id: 'codex', line: 'Codex · your ChatGPT plan · 2 models', runner, default: false });
+    return { ok: true, added: !had, engine: 'Codex', models: ['GPT-5.5', 'GPT-5.5 mini'], view: settingsNow() };
+  },
+  'engines.signin': ({ runner }) => {
+    heard.push({ signin: runner });
+    office.signedIn = true;
+    return { ok: true };
+  },
   'team.create': ({ name, manager, workers }) => {
     heard.push({ team: name, manager, workers });
     office.teams = [...office.teams, { id: `t${office.teams.length + 1}`, name, manager, workers, task: null }];
@@ -397,6 +434,58 @@ two.key('x', { name: 'x' });
 check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x takes a seat away, down to a lead and one more');
 
 {
+  const { settingsPanel } = await import('../bin/lib/panels.mjs');
+  const calls = [];
+  let reloaded = 0;
+  const setUi = {
+    ...ui,
+    office: { call: async (m, p) => (calls.push([m, p]), METHODS[m](p ?? {})) },
+    print: () => {},
+    close: () => {},
+    refresh: () => {},
+    reload: async () => void reloaded++,
+  };
+  const sp = settingsPanel(setUi);
+  const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  await wait();
+  let shown = sp.lines(140).join('\n');
+  check(/AI engines/.test(shown) && /Claude Code · your Claude plan/.test(shown) && /\+ GPT \(Codex\)/.test(shown) && /\+ Gemini \(Antigravity\)/.test(shown), 'Settings (F6) lists the engines, with + GPT and + Gemini');
+  check(/› +\+ GPT/.test(shown), 'and starts on + GPT, the first thing to do');
+  sp.key(undefined, { name: 'return' });
+  await wait();
+  shown = sp.lines(140).join('\n');
+  check(/isn’t signed in/.test(shown) && /s sign in/.test(shown), 'not signed in: it says so, and s signs in');
+  sp.key('s', { name: 's' });
+  await wait();
+  shown = sp.lines(140).join('\n');
+  check(heard.some((h) => h.signin === 'codex') && /✓ GPT \(Codex\) is added: GPT-5\.5/.test(shown) && /Codex · your ChatGPT plan/.test(shown) && reloaded === 1, 'once signed in it adds Codex with its models, and the console’s engines are loaded again');
+  check(/↻ GPT \(Codex\): bring its models up to date/.test(shown), 'Codex there: the row brings its models up to date instead');
+  sp.key(undefined, { name: 'down' });
+  sp.key(undefined, { name: 'return' });
+  await wait();
+  check(/isn’t installed/.test(sp.lines(140).join('\n')), 'Antigravity missing: it says so');
+  sp.key(undefined, { name: 'down' });
+  sp.key(undefined, { name: 'right' });
+  check(/Approvals\s+‹ ask me first › •/.test(sp.lines(140).join('\n')), '←→ steps a setting through its choices, marked until it’s kept');
+  await wait(800);
+  check(heard.some((h) => h.setting === 'approvals' && h.value === 'ask') && /✓ Approvals: ask me first/.test(sp.lines(140).join('\n')), 'kept once the keys stop');
+  sp.key(undefined, { name: 'right' });
+  await wait(800);
+  check(!heard.some((h) => h.setting === 'approvals' && h.value === 'full') && /Enter keeps it/.test(sp.lines(140).join('\n')), 'full access waits for Enter');
+  sp.key(undefined, { name: 'return' });
+  await wait();
+  check(heard.some((h) => h.setting === 'approvals' && h.value === 'full'), 'and Enter keeps it');
+  sp.key(undefined, { name: 'down' });
+  sp.key('l', { name: 'l' });
+  sp.done();
+  await wait();
+  check(heard.some((h) => h.setting === 'pitches' && h.value === true), 'closing keeps what was picked');
+  office.settings.rows[0].value = 'auto';
+  office.settings.engines = office.settings.engines.filter((e) => e.runner !== 'codex');
+  office.signedIn = false;
+}
+
+{
   const { seatOf } = await import('../bin/lib/commands.mjs');
   const engines = METHODS.engines();
   const seat = (x) => { try { return JSON.stringify(seatOf(engines, x)); } catch (e) { return e.message; } };
@@ -409,6 +498,13 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
   check(r.code === 0 && hiredNow.join(' ') === 'claude/claude-opus-5-5 claude/claude-sonnet-5-5 codex/gpt-5.5' && heard.some((h) => h.team === 'Mixed' && h.workers.length === 2), 'lgih team new Mixed --seats opus,sonnet,codex/gpt-5.5 hires each on its model and makes the team');
   office.teams = office.teams.filter((x) => x.name !== 'Mixed');
   for (const a of office.agents) if (a.team === 'Mixed') a.team = null;
+  const beforeAdd = heard.length;
+  const add = await lgih('engines', 'add', 'gpt');
+  check(add.code === 0 && heard.slice(beforeAdd).filter((h) => h.add === 'codex').length === 2 && /Codex is added: GPT-5\.5, GPT-5\.5 mini/.test(add.out), 'lgih engines add gpt signs in when it has to, then adds Codex with its models');
+  const bad = await lgih('engines', 'add', 'gemini');
+  check(bad.code !== 0 && /isn’t installed/.test(bad.out), 'lgih engines add gemini says what’s missing');
+  office.settings.engines = office.settings.engines.filter((e) => e.runner !== 'codex');
+  office.signedIn = false;
 }
 
 // ---------------------------------------------------------------- lgih brought up to date by the office it starts
@@ -504,6 +600,19 @@ else {
     await settle();
     rows = await screen();
     check(rows.some((l) => /New team/.test(l)) && rows.some((l) => /Name\s+Bravo/.test(l)), 'clicking it opens the panel too, with the next name');
+    await tmux('send-keys', '-t', S, 'Escape');
+    await settle(300);
+    await tmux('send-keys', '-t', S, 'F6');
+    await settle();
+    rows = await screen();
+    check(rows.some((l) => /Settings/.test(l)) && rows.some((l) => /\+ GPT \(Codex\)/.test(l)) && rows.some((l) => /Approvals/.test(l)), 'F6 opens Settings in the console');
+    await tmux('send-keys', '-t', S, 'Escape');
+    await settle(300);
+    await tmux('send-keys', '-t', S, '-l', '/settings');
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle();
+    rows = await screen();
+    check(rows.some((l) => /\+ Gemini \(Antigravity\)/.test(l)), '/settings opens it too');
     await tmux('send-keys', '-t', S, 'Escape');
     await settle(300);
     // CHECK_PEEK=<file>: what the console looked like, for a person to look at
