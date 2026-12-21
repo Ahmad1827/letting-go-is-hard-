@@ -290,7 +290,14 @@ summary. Open the app again to bring the window back.
 
 **Settings** (the gear on the right): your projects folder, your AI engines, which engine and model new
 hires use, approvals, and what closing does. An engine says which agent harness someone works
-in and whose models it runs on. Claude Code on your plan is built in; *Add engine* adds:
+in and whose models it runs on. Claude Code on your plan is built in.
+
+**GPT or Gemini in one click:** *+ GPT (Codex)* and *+ Gemini (Antigravity)* at the top of the
+engines use the Codex or Antigravity already signed in on this computer (your ChatGPT plan, your
+Google account), with every model they offer to pick per person or per team seat. It's kept at
+once; if the program isn't installed or signed in, it says so (with a *Sign in* button). Clicking
+again brings the list of models up to date. Each engine shows as one line; click it for its
+details. Everything else is under *Other engines*, whose *Add engine* adds:
 
 | Engine | Runs in | Paid by |
 |---|---|---|
