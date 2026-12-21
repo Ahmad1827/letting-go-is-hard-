@@ -33,21 +33,47 @@ const office = {
   pacer: null,
   projectsRoot: home,
 };
+// the settings pages as the office describes them (src/settingsdesk.ts), small: Codex isn't signed in until engines.signin
 office.settings = {
-  engines: [{ id: 'claude', line: 'Claude Code · your Claude plan · 4 models', runner: null, default: true }],
-  rows: [
-    { key: 'approvals', label: 'Approvals', value: 'auto', options: [['auto', 'auto mode'], ['ask', 'ask me first'], ['full', 'full access']] },
-    { key: 'pitches', label: 'Before they start', value: false, options: [[false, 'they start straight away'], [true, 'it waits for my OK']] },
-  ],
+  approvals: 'auto',
+  contextCap: 160,
+  engines: [{ id: 'claude-code', name: 'Claude Code', line: 'Claude Code · your Claude plan · 4 models' }],
+  keys: {},
 };
-const settingsNow = () => ({
-  engines: office.settings.engines,
-  quick: [
-    { runner: 'codex', label: 'GPT (Codex)', has: office.settings.engines.some((e) => e.runner === 'codex') },
-    { runner: 'antigravity', label: 'Gemini (Antigravity)', has: false },
-  ],
-  rows: office.settings.rows.map((r) => ({ ...r })),
-});
+const pageNow = (page = 'main') => {
+  const st = office.settings;
+  if (page.startsWith('engine:')) {
+    const e = st.engines.find((x) => `engine:${x.id}` === page);
+    if (!e) throw new Error('That engine isn’t there any more.');
+    return {
+      page,
+      title: e.name,
+      rows: [
+        { kind: 'line', label: e.line, tone: 'dim' },
+        { kind: 'text', key: 'name', label: 'Name', value: e.name },
+        ...(e.keyed ? [{ kind: 'text', key: 'key', label: 'API key', value: '', secret: true, placeholder: st.keys[e.id] ? `saved (ends ${st.keys[e.id].slice(-4)})` : 'paste your API key' }] : []),
+        { kind: 'action', key: 'signin', label: 'Sign in' },
+        { kind: 'action', key: 'test', label: 'Test it' },
+        ...(e.id === 'claude-code' ? [] : [{ kind: 'action', key: 'remove', label: 'Remove this engine', confirm: `Enter again removes ${e.name}.` }]),
+      ],
+    };
+  }
+  return {
+    page: 'main',
+    title: 'Settings',
+    rows: [
+      { kind: 'head', label: 'AI engines' },
+      ...st.engines.map((e) => ({ kind: 'open', key: `engine:${e.id}`, page: `engine:${e.id}`, label: e.line })),
+      { kind: 'action', key: 'quick:codex', label: st.engines.some((e) => e.id === 'codex') ? '↻ GPT (Codex): bring its models up to date' : '+ GPT (Codex)' },
+      { kind: 'action', key: 'quick:antigravity', label: '+ Gemini (Antigravity)' },
+      { kind: 'pick', key: 'add', label: 'Add', action: 'add', options: [['account:claude', 'another Claude account (its own login)'], ['key:codex', 'Codex on an OpenAI API key']] },
+      { kind: 'head', label: 'Approvals' },
+      { kind: 'choice', key: 'approvals', label: 'Approvals', value: st.approvals, risky: 'full', options: [['auto', 'auto mode'], ['ask', 'ask me first'], ['full', 'full access']] },
+      { kind: 'head', label: 'Pace & usage' },
+      { kind: 'number', key: 'contextCap', label: 'Fresh conversation past', value: st.contextCap, min: 20, max: 500, step: 10, unit: 'thousand tokens' },
+    ],
+  };
+};
 const heard = [];
 const clients = new Set();
 const emit = (event, data) => {
@@ -127,22 +153,45 @@ const METHODS = {
     { id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5' }, skills: true },
     { id: 'codex', name: 'Codex', harness: 'Codex', default: false, models: ['gpt-5.5', 'gpt-5.5-mini'], labels: {}, skills: false },
   ],
-  // settings as the office describes them (src/remote.ts settingsView): Codex isn't signed in until engines.signin
-  settings: () => settingsNow(),
-  'settings.set': ({ key, value }) => {
-    heard.push({ setting: key, value });
-    const r = office.settings.rows.find((x) => x.key === key);
-    if (!r) throw new Error(`No setting called “${key}” here.`);
-    r.value = value;
-    return settingsNow();
+  settings: ({ page }) => pageNow(page),
+  'settings.set': ({ page, key, value }) => {
+    heard.push({ setting: key, value, page });
+    const st = office.settings;
+    if (page?.startsWith('engine:')) {
+      const e = st.engines.find((x) => `engine:${x.id}` === page);
+      if (key === 'key') st.keys[e.id] = value;
+      else e[key] = value;
+    } else st[key] = value;
+    return pageNow(page);
+  },
+  'settings.act': ({ page = 'main', key, value }) => {
+    heard.push({ act: key, value, page });
+    const st = office.settings;
+    if (key.startsWith('quick:')) {
+      const r = METHODS['engines.add']({ runner: key.slice(6) });
+      if (!r.ok) return { ok: false, text: `${r.text}${r.why === 'signin' ? ' Press s to sign in.' : ''}`, signIn: r.why === 'signin' ? key : null, view: pageNow(page) };
+      return { ok: true, text: `✓ GPT (Codex) ${r.added ? 'is added' : 'is up to date'}: ${r.models.join(', ')}`, signIn: null, view: pageNow(page) };
+    }
+    if (key === 'add') {
+      const id = `e${st.engines.length}`;
+      const name = value === 'account:claude' ? 'Claude Code (account 2)' : 'Codex (API key)';
+      st.engines.push({ id, name, line: `${name} · ${value === 'account:claude' ? 'another Claude account' : 'an API key'}`, keyed: value === 'key:codex' });
+      return { ok: true, text: `✓ ${name} is added. Next: Sign in.`, signIn: null, view: pageNow(`engine:${id}`) };
+    }
+    if (key === 'remove') {
+      st.engines = st.engines.filter((e) => `engine:${e.id}` !== page);
+      return { ok: true, text: '✓ Removed.', signIn: null, view: pageNow('main') };
+    }
+    if (key === 'signin') return { ok: true, text: '✓ Signed in.', signIn: null, view: pageNow(page) };
+    return { ok: true, text: '✓ OK: hello', signIn: null, view: pageNow(page) };
   },
   'engines.add': ({ runner }) => {
     heard.push({ add: runner });
     if (runner === 'codex' && !office.signedIn) return { ok: false, why: 'signin', text: 'Codex isn’t signed in.' };
     if (runner === 'antigravity') return { ok: false, why: 'missing', text: 'Antigravity isn’t installed on this computer.' };
-    const had = office.settings.engines.some((e) => e.runner === runner);
-    if (!had) office.settings.engines.push({ id: 'codex', line: 'Codex · your ChatGPT plan · 2 models', runner, default: false });
-    return { ok: true, added: !had, engine: 'Codex', models: ['GPT-5.5', 'GPT-5.5 mini'], view: settingsNow() };
+    const had = office.settings.engines.some((e) => e.id === 'codex');
+    if (!had) office.settings.engines.push({ id: 'codex', name: 'Codex', line: 'Codex · your ChatGPT plan · 2 models' });
+    return { ok: true, added: !had, engine: 'Codex', models: ['GPT-5.5', 'GPT-5.5 mini'] };
   },
   'engines.signin': ({ runner }) => {
     heard.push({ signin: runner });
@@ -435,11 +484,10 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
 
 {
   const { settingsPanel } = await import('../bin/lib/panels.mjs');
-  const calls = [];
   let reloaded = 0;
   const setUi = {
     ...ui,
-    office: { call: async (m, p) => (calls.push([m, p]), METHODS[m](p ?? {})) },
+    office: { call: async (m, p) => METHODS[m](p ?? {}) },
     print: () => {},
     close: () => {},
     refresh: () => {},
@@ -447,41 +495,69 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
   };
   const sp = settingsPanel(setUi);
   const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  const shown = () => sp.lines(150).join('\n');
+  const press = (name, str) => sp.key(str, { name });
   await wait();
-  let shown = sp.lines(140).join('\n');
-  check(/AI engines/.test(shown) && /Claude Code · your Claude plan/.test(shown) && /\+ GPT \(Codex\)/.test(shown) && /\+ Gemini \(Antigravity\)/.test(shown), 'Settings (F6) lists the engines, with + GPT and + Gemini');
-  check(/› +\+ GPT/.test(shown), 'and starts on + GPT, the first thing to do');
-  sp.key(undefined, { name: 'return' });
+  check(/AI engines/.test(shown()) && /Claude Code · your Claude plan/.test(shown()) && /\+ GPT \(Codex\)/.test(shown()) && /Approvals/.test(shown()) && /Fresh conversation past/.test(shown()), 'Settings (F6) shows the pages the office describes: engines, + GPT, approvals, pace…');
+  check(/› +Claude Code · your Claude plan/.test(shown()), 'it starts on the first thing that can be chosen');
+  press('down');
+  press('return');
   await wait();
-  shown = sp.lines(140).join('\n');
-  check(/isn’t signed in/.test(shown) && /s sign in/.test(shown), 'not signed in: it says so, and s signs in');
-  sp.key('s', { name: 's' });
+  check(/isn’t signed in/.test(shown()) && /s sign in/.test(shown()), 'a quick add that needs signing in says so, and s signs in');
+  press(undefined, 's');
   await wait();
-  shown = sp.lines(140).join('\n');
-  check(heard.some((h) => h.signin === 'codex') && /✓ GPT \(Codex\) is added: GPT-5\.5/.test(shown) && /Codex · your ChatGPT plan/.test(shown) && reloaded === 1, 'once signed in it adds Codex with its models, and the console’s engines are loaded again');
-  check(/↻ GPT \(Codex\): bring its models up to date/.test(shown), 'Codex there: the row brings its models up to date instead');
-  sp.key(undefined, { name: 'down' });
-  sp.key(undefined, { name: 'return' });
+  check(heard.some((h) => h.signin === 'codex') && /✓ GPT \(Codex\) is added: GPT-5\.5/.test(shown()) && /Codex · your ChatGPT plan/.test(shown()) && reloaded > 0, 'once signed in it adds Codex, and the console’s engines are loaded again');
+  // Add ‹ another Claude account › opens its page
+  while (!/› +\+ Add/.test(shown())) press('down');
+  check(/‹ another Claude account \(its own login\) ›/.test(shown()), '+ Add offers another account first');
+  press('return');
   await wait();
-  check(/isn’t installed/.test(sp.lines(140).join('\n')), 'Antigravity missing: it says so');
-  sp.key(undefined, { name: 'down' });
-  sp.key(undefined, { name: 'right' });
-  check(/Approvals\s+‹ ask me first › •/.test(sp.lines(140).join('\n')), '←→ steps a setting through its choices, marked until it’s kept');
+  check(/Settings › Claude Code \(account 2\)/.test(shown()) && /Next: Sign in/.test(shown()) && /Sign in/.test(shown()), 'adding another account opens its page, saying what’s next');
+  press('escape');
+  await wait();
+  check(/^Settings/.test(shown()) && /Claude Code \(account 2\)/.test(shown()), 'Esc goes back to the main page, with the new account on it');
+  // an engine on a key: the key typed is never shown
+  while (!/› +\+ Add/.test(shown())) press('down');
+  press('right');
+  press('return');
+  await wait();
+  while (!/› +API key/.test(shown())) press('down');
+  press('return');
+  for (const ch of 'sk-secret-1234') sp.key(ch, { name: ch });
+  check(!shown().includes('sk-secret') && /••••/.test(shown()), 'a key being typed shows as dots');
+  press('return');
+  await wait();
+  const keyedId = office.settings.engines.find((e) => e.name === 'Codex (API key)')?.id;
+  check(office.settings.keys[keyedId] === 'sk-secret-1234' && !shown().includes('sk-secret') && /saved \(ends 1234\)/.test(shown()), 'it’s kept, and only its last four show');
+  while (!/› +Remove this engine/.test(shown())) press('down');
+  press('return');
+  check(/Enter again removes/.test(shown()) && office.settings.engines.some((e) => e.id === keyedId), 'Remove asks for a second Enter');
+  press('return');
+  await wait();
+  check(!office.settings.engines.some((e) => e.id === keyedId) && /^Settings\s/.test(shown()), 'and then removes it, back on the main page');
+  // choices and numbers
+  while (!/› +Approvals/.test(shown())) press('down');
+  press('right');
+  check(/Approvals\s+‹ ask me first › •/.test(shown()), '←→ steps a choice, marked until it’s kept');
   await wait(800);
-  check(heard.some((h) => h.setting === 'approvals' && h.value === 'ask') && /✓ Approvals: ask me first/.test(sp.lines(140).join('\n')), 'kept once the keys stop');
-  sp.key(undefined, { name: 'right' });
+  check(heard.some((h) => h.setting === 'approvals' && h.value === 'ask'), 'kept once the keys stop');
+  press('right');
   await wait(800);
-  check(!heard.some((h) => h.setting === 'approvals' && h.value === 'full') && /Enter keeps it/.test(sp.lines(140).join('\n')), 'full access waits for Enter');
-  sp.key(undefined, { name: 'return' });
+  check(!heard.some((h) => h.setting === 'approvals' && h.value === 'full') && /Enter keeps it/.test(shown()), 'full access waits for Enter');
+  press('return');
   await wait();
   check(heard.some((h) => h.setting === 'approvals' && h.value === 'full'), 'and Enter keeps it');
-  sp.key(undefined, { name: 'down' });
-  sp.key('l', { name: 'l' });
-  sp.done();
+  press('down');
+  press('right');
+  await wait(800);
+  check(heard.some((h) => h.setting === 'contextCap' && h.value === 170), '←→ steps a number by its step');
+  sp.key('2', { name: '2' });
+  sp.key('5', { name: '5' });
+  sp.key('0', { name: '0' });
+  press('return');
   await wait();
-  check(heard.some((h) => h.setting === 'pitches' && h.value === true), 'closing keeps what was picked');
-  office.settings.rows[0].value = 'auto';
-  office.settings.engines = office.settings.engines.filter((e) => e.runner !== 'codex');
+  check(heard.some((h) => h.setting === 'contextCap' && h.value === 250), 'typing digits sets it straight away');
+  office.settings = { approvals: 'auto', contextCap: 160, engines: [office.settings.engines[0]], keys: {} };
   office.signedIn = false;
 }
 
@@ -503,7 +579,7 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
   check(add.code === 0 && heard.slice(beforeAdd).filter((h) => h.add === 'codex').length === 2 && /Codex is added: GPT-5\.5, GPT-5\.5 mini/.test(add.out), 'lgih engines add gpt signs in when it has to, then adds Codex with its models');
   const bad = await lgih('engines', 'add', 'gemini');
   check(bad.code !== 0 && /isn’t installed/.test(bad.out), 'lgih engines add gemini says what’s missing');
-  office.settings.engines = office.settings.engines.filter((e) => e.runner !== 'codex');
+  office.settings.engines = office.settings.engines.filter((e) => e.id !== 'codex');
   office.signedIn = false;
 }
 
@@ -605,7 +681,7 @@ else {
     await tmux('send-keys', '-t', S, 'F6');
     await settle();
     rows = await screen();
-    check(rows.some((l) => /Settings/.test(l)) && rows.some((l) => /\+ GPT \(Codex\)/.test(l)) && rows.some((l) => /Approvals/.test(l)), 'F6 opens Settings in the console');
+    check(rows.some((l) => /Settings/.test(l)) && rows.some((l) => /\+ GPT \(Codex\)/.test(l)) && rows.some((l) => /AI engines/.test(l)), 'F6 opens Settings in the console');
     await tmux('send-keys', '-t', S, 'Escape');
     await settle(300);
     await tmux('send-keys', '-t', S, '-l', '/settings');

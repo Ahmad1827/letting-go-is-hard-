@@ -297,8 +297,8 @@ engines use the Codex or Antigravity already signed in on this computer (your Ch
 Google account), with every model they offer to pick per person or per team seat. It's kept at
 once; if the program isn't installed or signed in, it says so (with a *Sign in* button). Clicking
 again brings the list of models up to date. Each engine shows as one line; click it for its
-details. In the terminal it's F6 (Settings, below) or `lgih engines add gpt` / `lgih engines add
-gemini`. Everything else is under *Other engines*, whose *Add engine* adds:
+details. In the terminal it's F6 (Settings, below), where *+ Add* also adds another account, or
+`lgih engines add gpt` / `lgih engines add gemini`. Everything else is under *Other engines*, whose *Add engine* adds:
 
 | Engine | Runs in | Paid by |
 |---|---|---|
@@ -342,8 +342,8 @@ Antigravity, and the spending cap holds the people on a key. All of them show in
 A harness that's signed out, or a key that's turned down, holds only the agents on that engine.
 
 **More than one account:** an engine on a plan can use the login on this computer or a *login of
-its own* (Settings → the engine → *Login*), which the app keeps for that engine alone: sign in
-there with the other account. Each account is its own pool, so a second Claude, ChatGPT or Google
+its own* (Settings → the engine → *Login*; in the terminal, F6 → *+ Add* ‹another … account›),
+which the app keeps for that engine alone: sign in there with the other account. Each account is its own pool, so a second Claude, ChatGPT or Google
 account has its own section in the usage panel and is paced on its own, holding only the people
 on it. (A Claude Code engine can also be pointed at a Claude Code folder with `CLAUDE_CONFIG_DIR`.)
 Use accounts that are yours: the providers' terms are for one person per subscription and don't
@@ -481,11 +481,17 @@ climbing. Small panels open above those, worked with the keyboard:
   to them, `x` twice lets them go, `+` hires someone.
 - **F3 (or `/skills dana`)**: the skills installed for their engine; type to filter, space picks,
   Enter saves. Nothing picked: they use any skill that fits.
-- **F6 (or `/settings`)**: the AI engines, with *+ GPT (Codex)* and *+ Gemini (Antigravity)*
-  one Enter away (not signed in: `s` signs in), and the settings that matter day to day: what new
-  hires work in and on, approvals, pitches, your plan and pace, working lean, warm caches, closing
-  the window. ←→ changes one and it's kept at once (full access only once you press Enter). The
-  app's Settings window has the rest.
+- **F6 (or `/settings`)**: every setting the app's Settings window has. The engines first: Enter
+  on one opens its page (name, command, login, *Sign in*, API key, its models and which one does
+  the work, prices, *Test it*, *Remove*); *+ GPT (Codex)* and *+ Gemini (Antigravity)* are one
+  Enter away (not signed in: `s` signs in); *+ Add* ‹another Claude, ChatGPT or Google account, an
+  API key, OpenRouter…› adds one and opens it. Then new hires, approvals, pitches, the theme, the
+  whole of Pace & usage (plan, style, effort, lean, matching, subagents, MCP, models, limits,
+  pacer, spending caps, warm caches), the terminal (install lgih, give your own agents the
+  office's tools, start at login) and closing the window. ←→ changes a choice or a number
+  (or type the number), Enter types text, runs an action or opens a page, Esc goes back. Each
+  change is kept at once; full access and removing an engine want a second Enter. A key is never
+  shown: only its last four characters once it's saved.
 
 **Teams, a click apart.** Across the top, a tile for the whole office, one for each team and a
 last one that says *+ new team*. Each tile shows the last couple of things that terminal said and
