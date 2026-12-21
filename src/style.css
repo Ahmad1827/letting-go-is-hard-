@@ -1052,3 +1052,11 @@ body.dragging-tile, body.dragging-tile * { cursor: grabbing !important; user-sel
   .deck-tab .flag, #deck-empty::after { animation: none; }
 }
 body[data-term-theme='light'] .t-who, body[data-term-theme='light'] .t-from { filter: brightness(0.72) saturate(1.4); }
+
+/* Settings: GPT and Gemini in one click, the other engines out of the way until wanted */
+.settings-form .quick-add { font-weight: bold; padding: 4px 12px; }
+.settings-form .hint.ok { color: #7fd48a; }
+.settings-form .more-engines summary { cursor: pointer; color: var(--dim, #9aa); font-size: 11px; margin: 4px 0; }
+.settings-form .more-engines[open] summary { margin-bottom: 6px; }
+.settings-form .engine-line > summary { cursor: pointer; padding: 5px 8px; border: 1px solid var(--line, #33407a); margin: 3px 0; }
+.settings-form .engine-line[open] > summary { border-bottom: none; margin-bottom: 0; }
