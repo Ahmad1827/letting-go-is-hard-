@@ -106,8 +106,15 @@ turn it on or off from the terminal, with `--minutes` and `--hours`.
 or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
 effort; if it turns out bigger, the agent says so and the job starts again on their usual model.
 A large job gets full effort even when the pace is set lower or everyone works lean (only telling
-that agent to save usage holds it back). *Large jobs use* can send them to a stronger model (Opus 5.5 on Max 20x). A model you picked for someone
-always wins, and team leads are never moved to the lighter model.
+that agent to save usage holds it back). *Large jobs use* can send them to a stronger model (Opus 5.5 on Max 20x). Team leads are never moved to the lighter model.
+
+**A model you pick for someone is final** until you change it. Everything in this table that
+picks a model or lowers effort only applies to agents left on the default: someone you put on
+Opus 5.5 looks for ideas, answers, does small jobs and large ones on Opus 5.5, at its own effort
+(unless you told that agent to save usage). Their subagents run on it too, and Claude Code
+doesn't switch to another model by itself when the model is refused or a request is flagged. The
+model that actually answered shows next to their name in the terminal, in red with a note in
+their terminal if it isn't the one picked.
 
 Changes apply the next time each agent starts working on something.
 
@@ -122,8 +129,9 @@ Other ways tokens are saved without hurting the work:
   everyone's cached conversation.
 - **Instructions stay current without starting over.** Claude Code keeps a conversation's first
   system prompt even when it's resumed, so when an agent's instructions have changed (an app
-  update, new skills) the office sends the new ones once as a message (`briefs.json` in the app's
-  data folder remembers what each conversation was told). The screenshot server keeps the same
+  update, new skills, or from looking into a job to doing it) the office sends only the paragraphs
+  that are new, once, as a message (`briefs.json` in the app's data folder remembers what each
+  conversation was told, paragraph by paragraph). The screenshot server keeps the same
   port and key between runs (`screen.json`), so that doesn't count as a change.
 - **Conversations that go in circles are cut off:** 12 messages to colleagues in 10 minutes at most. Unticked, they stop looking for ideas and go back to idle
 once their current job is done.
@@ -357,8 +365,11 @@ with 1 or 2. `/help` lists the commands (`/clear`, `/stop`, `/hold`, `/reopen`, 
 Click a team's name in Staff (or its `>_ Team`) for the team's terminal: everyone's lines
 together, tagged by name. A message there goes to the whole team and the manager decides
 what happens; start with `@Name` for one person. Everyone in the office can talk to
-everyone else, on a team or not (a ```` ```tell ```` block the office delivers, to a name,
-`team` or `everyone`): each session starts with a list of who's around and what they're on.
+everyone else, on a team or not, with the office's own tools (an MCP server the office runs for
+its agents, on every harness): `message` (to a name, `team` or `everyone`), `ask` (one colleague,
+waiting for the answer, which comes back in the same step with no extra turn), `answer` and
+`colleagues`. A ```` ```tell ```` block still works where there are no tools. Each session starts
+with a list of who's around and what they're on.
 Someone free who gets a question is started up to answer it. When you ask someone to get a
 colleague to do something, they pass it on as your request, and the colleague does it as if you'd
 asked; with pitches on, anything else a colleague asks for comes to you as a pitch. Inside a team the manager has the
@@ -472,6 +483,13 @@ and add a test for it            plain text goes on to whoever you last talked t
 /hire --engine codex             /hold /reopen /stop /fire, /team, /status, /log dana, /help
 ```
 
+**Picking a conversation up yourself.** `lgih resume dana` (or `/resume dana`) prints the
+command that opens Dana's conversation in her own harness, the way Claude Code says *Resume this
+session with...*: in her folder, on her account and model (`claude --resume ...`, `codex resume
+...`, `agy --conversation ...`, `gemini --resume ...`). `lgih resume` prints everyone's, and so do
+`lgih quit` and leaving the console; firing, stopping or holding someone prints theirs. Hold
+someone first if they're working, so you and the office don't both write to it.
+
 A line that starts with `lgih` runs as that command (`lgih team new alpha --manager Dana --workers Rick`),
 the same as with a slash, and `/teams` is `/team`.
 
@@ -523,6 +541,13 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `scripts/gateway-check.mjs`: runs the real Claude Code through the gateway against stand-in providers (`node scripts/gateway-check.mjs`).
 - `electron/runners/`: agents in other harnesses: `codex.mjs` (Codex's app-server protocol), `acp.mjs` (the Agent Client Protocol, shared by `antigravity.mjs` and `gemini.mjs`), `rpc.mjs`, `shared.mjs` (MCP servers, pictures, models and prices, an engine's own login folder).
 - `scripts/runners-check.mjs`: runs the real Codex and Gemini CLI through those runners against stand-in model APIs (`npx electron scripts/runners-check.mjs`; `CODEX_BIN` and `GEMINI_BIN` name them if they aren't on PATH).
+- `electron/talk.mjs`: the office's MCP server for its agents (message, ask, answer, colleagues), over HTTP on this computer, an address per agent.
+- `electron/briefs.mjs`: which standing instructions each conversation already has, so a change sends only what's new.
+- `electron/resume.mjs`: the command that picks an agent's conversation up in a terminal, for each harness and account.
+- `scripts/talk-check.mjs`: the office's MCP server the way a harness uses it (`--claude`: with the real Claude Code).
+- `scripts/briefs-check.mjs`, `scripts/models-check.mjs`: what a changed brief sends; whether the model that answered is the one picked (`node scripts/...`).
+- `scripts/resume-check.mjs`: the resume command for every kind of engine (`npx electron scripts/resume-check.mjs`).
+- `scripts/agents-check.mjs`: two real agents (Haiku) in a throwaway office: one asks the other, both on exactly the model picked, each with a resume command, and the tokens next to plain `claude -p` conversations (`npm run build`, then `node scripts/agents-check.mjs`).
 - `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
 - `electron/terminal.mjs`: puts lgih on the PATH (with how to start the app) and adds its MCP server to your own agents.
 - `electron/login.mjs`: starting the office hidden when you log in.
