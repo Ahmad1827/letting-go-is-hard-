@@ -334,9 +334,13 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     if (response === 0) void signIn(eng);
   }
 
-  /** Run `claude auth login` for the engine's account and wait for the owner to approve it in the browser. */
-  async function signIn(eng) {
-    if (signingIn) return;
+  /**
+   * Run the harness's own login for the engine's account (`claude auth login`,
+   * `codex login`…) and wait for the owner to approve it in the browser:
+   * { ok, error }. One at a time.
+   */
+  async function login(eng) {
+    if (signingIn) return { ok: false, error: 'Another sign-in is still waiting for the browser.' };
     signingIn = true;
     const launch = launchOf(eng);
     // Antigravity and Gemini CLI sign in through their own protocol; Codex with `codex login`, Claude Code with `claude auth login`
@@ -366,12 +370,15 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     });
     signingIn = false;
     warnedAt = 0;
+    if (ok) emit('*', { kind: 'signedIn', engine: eng.id });
+    return { ok, error };
+  }
+
+  /** Sign in after the office found the engine signed out: a failure asks whether to try again. */
+  async function signIn(eng) {
+    const { ok, error } = await login(eng);
     const win = getWindow();
-    if (ok) {
-      emit('*', { kind: 'signedIn', engine: eng.id });
-      return;
-    }
-    if (!win) return;
+    if (ok || !win) return;
     const { response } = await dialog.showMessageBox(win, {
       type: 'error',
       title: 'Letting Go Is Hard',
@@ -737,11 +744,8 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     launchOf,
     /** Their Claude Code is running (the keep-warm relay lets go of anyone whose isn't). */
     alive: (id) => procs.has(id),
-    /** Sign the engine's harness in from Settings; resolves when it's done. */
-    signIn: async (eng) => {
-      await signIn(eng);
-      return { ok: true };
-    },
+    /** Sign the engine's harness in from Settings (the window, or the terminal's F6): { ok, error }, with no dialog. */
+    signIn: (eng) => login(eng),
     /** A call through the gateway was priced: it goes on that agent's run. */
     spentBy(agent, usd) {
       const e = procs.get(agent);

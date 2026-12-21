@@ -1,13 +1,13 @@
 import { bus } from '../bus';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './pixels';
 import { DEFAULT_SETTINGS, engineIn, modelLabel } from '../agents/crew';
-import type { EngineConfig, EngineModel, ModelPrice, Phase, ProviderConfig, Settings, Team } from '../agents/types';
+import type { EngineConfig, ModelPrice, Phase, ProviderConfig, Settings, Team } from '../agents/types';
 import { hintFor, knobsFor, paceOf, PLANS, STYLES, type Effort, type Plan, type Style } from '../agents/pace';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
 import { briefForm, handoffBridge } from './paste';
-import { engineLine, HARNESSES, quickAdd as addOnPlan, quickSignIn } from './quickadd';
+import { applyTiers, engineLine, HARNESSES, quickAdd as addOnPlan, quickSignIn } from './quickadd';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -26,7 +26,7 @@ type Bridge = {
     models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
     setKey(id: string, key: string): Promise<KeyInfo>;
     keyInfo(ids: string[]): Promise<Record<string, KeyInfo>>;
-    signIn(e: EngineConfig): Promise<{ ok: boolean }>;
+    signIn(e: EngineConfig): Promise<{ ok: boolean; error?: string }>;
   };
   terminal?: {
     status(): Promise<{ cli: CliStatus; tools: Record<string, boolean | null> }>;
@@ -121,8 +121,8 @@ function initSettings() {
         const b = office()?.engines;
         if (!b) return void (signed.textContent = 'Only in the desktop app.');
         signed.textContent = 'Your browser opens: approve it there...';
-        await b.signIn(eng);
-        signed.textContent = 'Done. Test checks it worked.';
+        const r = await b.signIn(eng);
+        signed.textContent = r?.ok ? 'Signed in. Test checks it works.' : `Signing in didn't finish${r?.error ? `: ${r.error}` : ''}. Click again to retry.`;
       };
       const row = el('div', 'buttons');
       row.append(signIn, signed);
@@ -308,20 +308,7 @@ function initSettings() {
       for (const m of listed.get(eng.id) ?? []) known.set(m.id, { ...m, price: known.get(m.id)?.price ?? m.price });
       const tiers = (eng.tiers ??= { main: '' });
       /** Keep the engine's models to the ones picked, carrying what's known about each. */
-      const sync = () => {
-        const ids = [...new Set([tiers.main, tiers.light, tiers.large].filter((x): x is string => !!x))];
-        const models: EngineModel[] = [{ id: '', label: tiers.main ? `Main (${known.get(tiers.main)?.label ?? tiers.main})` : 'Main model' }];
-        for (const id of ids) {
-          const k = known.get(id) ?? eng.models.find((m) => m.id === id);
-          models.push({ id, label: k?.label ?? id, ...(k?.price ? { price: k.price } : {}), ...(k?.maxOut ? { maxOut: k.maxOut } : {}) });
-        }
-        // Codex's and Antigravity's other models stay pickable per person and per seat (a provider keeps to the ones picked)
-        if (eng.runner) models.push(...eng.models.filter((m) => m.id && !ids.includes(m.id)));
-        eng.models = models;
-        // every listed model's price: a harness may pick a model by itself (Gemini's "auto"), and that's still counted
-        const prices = Object.fromEntries([...known.values()].filter((m) => m.price).map((m) => [m.id, m.price!]));
-        if (Object.keys(prices).length) eng.prices = { ...eng.prices, ...prices };
-      };
+      const sync = () => applyTiers(eng, known);
       const pick = (role: 'main' | 'light' | 'large', title: string, hint: string) => {
         const sel = el('select');
         if (role !== 'main') sel.append(Object.assign(el('option', undefined, '(the main model)'), { value: '' }));
@@ -486,9 +473,10 @@ function initSettings() {
           signIn.onclick = async () => {
             quickStatus.className = 'hint';
             quickStatus.replaceChildren('Your browser opens a sign-in page: approve it there…');
-            if (await quickSignIn(draft.engines, runner)) return void quickAdd(runner, label, button);
+            const s = await quickSignIn(draft.engines, runner);
+            if (s.ok) return void quickAdd(runner, label, button);
             quickStatus.className = 'hint error';
-            quickStatus.replaceChildren("Signing in didn't finish. Click again to retry.");
+            quickStatus.replaceChildren(`Signing in didn't finish${s.error ? `: ${s.error}` : ''}. Click again to retry.`);
           };
           quickStatus.replaceChildren(`${r.text} `, signIn);
         } else quickStatus.replaceChildren(r.text);
