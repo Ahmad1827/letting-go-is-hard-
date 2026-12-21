@@ -41,6 +41,7 @@ ${c.bold('People')}
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
   lgih engines add gpt|gemini      GPT (Codex) or Gemini (Antigravity), signed in on this computer, with every model
+                                   (--code: sign Codex in with a code, from any browser)
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
   lgih auto on|off                 approve everything they ask for by themselves (let go)
   lgih warm on|off [--minutes 55] [--hours 12]
@@ -251,8 +252,12 @@ export async function run(office, cmd, rest, flags, print = console.log) {
         if (!runner) throw new Said('lgih engines add gpt (Codex) or lgih engines add gemini (Antigravity)');
         let r = await call('engines.add', { runner });
         if (!r.ok && r.why === 'signin') {
-          print(c.dim(`${r.text} A sign-in page opens in your browser: approve it there…`));
-          if ((await call('engines.signin', { runner })).ok) r = await call('engines.add', { runner });
+          const code = !!(flags.code || flags['device-auth']);
+          print(c.dim(`${r.text} ${code ? 'Open the page below in any browser and type the code…' : 'A sign-in page opens in your browser: approve it there (or open the page below)…'}`));
+          const stop = await office.listen((event, data) => event === 'signin' && print(/https?:\/\//.test(data.line) ? c.cyan(data.line) : data.line));
+          const s = await call('engines.signin', { runner, device: code }).finally(stop);
+          if (s.ok) r = await call('engines.add', { runner });
+          else if (runner === 'codex' && !code) print(c.dim('If the browser’s answer didn’t come back: lgih engines add gpt --code'));
         }
         if (!r.ok) throw new Said(r.text);
         return out(flags, r, `${c.green('✓')} ${r.engine} ${r.added ? 'is added' : 'is up to date'}: ${r.models.join(', ')}`);

@@ -423,6 +423,9 @@ export function settingsPanel(ui) {
   let busy = false;
   let confirm = null;
   let signIn = null;
+  /** A sign-in waiting for the browser, and what it printed (the page to open, a code to type). */
+  let signing = false;
+  let said = [];
   /** Text being typed into a row: {key, buf}. */
   let editing = null;
   /** Choices and numbers stepped and not sent yet (sent when the keys stop); a pick's choice. */
@@ -515,8 +518,10 @@ export function settingsPanel(ui) {
     if (busy) return;
     busy = true;
     confirm = null;
+    signing = key.startsWith('signin');
+    if (signing) said = [];
     const p = page();
-    flash = c.dim('Working on it…');
+    flash = c.dim(!signing ? 'Working on it…' : key === 'signin.device' ? 'Signing in: open the page below in any browser and type the code. Esc cancels.' : 'Signing in: approve it in the browser that opens, or open the page below. Esc cancels.');
     ui.refresh();
     try {
       const r = await ui.office.call('settings.act', { page: p, key, value });
@@ -526,9 +531,13 @@ export function settingsPanel(ui) {
       else view = r.view;
       void ui.reload?.();
     } catch (e) {
+      signing = false;
       return fail(e);
     }
     busy = false;
+    signing = false;
+    // a sign-in that worked has nothing left to open; one that didn't keeps what it said, to see why
+    if (/✓/.test(flash)) said = [];
     ui.refresh();
   }
 
@@ -537,10 +546,16 @@ export function settingsPanel(ui) {
     const s = signIn;
     signIn = null;
     if (s.key.startsWith('quick:')) {
-      flash = c.dim('A sign-in page opens in your browser: approve it there…');
+      busy = true;
+      signing = true;
+      said = [];
+      flash = c.dim('Signing in: approve it in the browser that opens, or open the page below. Esc cancels.');
       ui.refresh();
       const r = await ui.office.call('engines.signin', { runner: s.key.slice(6) }).catch((e) => ({ ok: false, error: e.message }));
-      if (!r.ok) return fail(new Error(r.error ?? 'Signing in didn’t finish. Try again.'));
+      busy = false;
+      signing = false;
+      if (!r.ok) return fail(new Error(r.error === 'cancelled' ? 'Signing in is cancelled.' : `Signing in didn’t finish${r.error ? `: ${r.error}` : ''}. Its engine page has Sign in with a code too.`));
+      said = [];
       return act(s.key);
     }
     flash = c.dim('A sign-in page opens in your browser: approve it there…');
@@ -629,7 +644,7 @@ export function settingsPanel(ui) {
   }
 
   return {
-    height: () => (view ? Math.min(rows().length, ROWS) : 1) + 3,
+    height: () => (view ? Math.min(rows().length, ROWS) : 1) + 3 + said.length,
     lines(w) {
       const where = stack.length > 1 ? `Settings › ${view?.title ?? '…'}` : 'Settings';
       const out = [title(where, 'kept as you change them')];
@@ -642,9 +657,17 @@ export function settingsPanel(ui) {
       const { top, items } = slice(list, at, ROWS);
       items.forEach((r, i) => out.push(rowLine(r, top + i === at)));
       const sel = list[at];
+      // what the sign-in printed (in full in the stream above, where a long address can wrap)
+      for (const l of said) out.push(/https?:\/\//.test(l) ? c.cyan(l) : c.bold(l));
       out.push(flash || (confirm && sel?.key === confirm ? c.yellow(sel.confirm) : c.dim(sel?.hint ?? '')));
-      out.push(legend(sel));
+      out.push(signing ? keys(['esc', 'cancel signing in']) : legend(sel));
       return out.map((l) => fit(l, w));
+    },
+    /** A line the sign-in printed: the page to open, a code to type. */
+    signinLine({ line }) {
+      said = [...said, line].slice(-4);
+      ui.print(`${c.dim('sign-in:')} ${/https?:\/\//.test(line) ? c.cyan(line) : line}`);
+      ui.refresh();
     },
     key(str, key = {}) {
       const k = key.name;
@@ -660,6 +683,11 @@ export function settingsPanel(ui) {
           flash = c.dim('Saving…');
         } else if (k === 'backspace') editing.buf = editing.buf.slice(0, -1);
         else if (str && !key.ctrl && !key.meta && str >= ' ') editing.buf += str.replace(/[\r\n]+/g, ' ');
+        return ui.refresh();
+      }
+      if (signing && (k === 'escape' || k === 'f6')) {
+        flash = c.dim('Cancelling…');
+        void ui.office.call('signin.cancel', {}).catch(() => {});
         return ui.refresh();
       }
       if (k === 'escape' || k === 'f6') {

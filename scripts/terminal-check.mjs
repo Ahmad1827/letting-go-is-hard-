@@ -182,7 +182,16 @@ const METHODS = {
       st.engines = st.engines.filter((e) => `engine:${e.id}` !== page);
       return { ok: true, text: '✓ Removed.', signIn: null, view: pageNow('main') };
     }
-    if (key === 'signin') return { ok: true, text: '✓ Signed in.', signIn: null, view: pageNow(page) };
+    if (key === 'signin') {
+      // prints the page to open, then waits for the browser until cancelled (or a while)
+      later(100, () => emit('signin', { engine: page.slice(7), line: 'If your browser did not open, navigate to this URL to authenticate:' }));
+      later(150, () => emit('signin', { engine: page.slice(7), line: 'https://auth.example.com/oauth/authorize?state=xyz' }));
+      return new Promise((resolve) => {
+        const done = (ok) => resolve({ ok, text: ok ? '✓ Signed in as me@example.com.' : 'Signing in is cancelled.', signIn: null, view: pageNow(page) });
+        office.cancelSignIn = () => done(false);
+        later(8000, () => done(true));
+      });
+    }
     return { ok: true, text: '✓ OK: hello', signIn: null, view: pageNow(page) };
   },
   'engines.add': ({ runner }) => {
@@ -192,6 +201,11 @@ const METHODS = {
     const had = office.settings.engines.some((e) => e.id === 'codex');
     if (!had) office.settings.engines.push({ id: 'codex', name: 'Codex', line: 'Codex · your ChatGPT plan · 2 models' });
     return { ok: true, added: !had, engine: 'Codex', models: ['GPT-5.5', 'GPT-5.5 mini'] };
+  },
+  'signin.cancel': () => {
+    heard.push({ cancelled: true });
+    office.cancelSignIn?.();
+    return { cancelled: true };
   },
   'engines.signin': ({ runner }) => {
     heard.push({ signin: runner });
@@ -230,12 +244,13 @@ const server = net.createServer((sock) => {
         sock.write(`${JSON.stringify({ id: msg.id, ok: true, value: true })}\n`);
         continue;
       }
-      try {
-        const value = METHODS[msg.method](msg.params ?? {});
-        sock.write(`${JSON.stringify({ id: msg.id, ok: true, value })}\n`);
-      } catch (e) {
-        sock.write(`${JSON.stringify({ id: msg.id, ok: false, value: e.message })}\n`);
-      }
+      // an answer may take a while (a sign-in waits for the browser): the next request doesn't wait for it
+      Promise.resolve()
+        .then(() => METHODS[msg.method](msg.params ?? {}))
+        .then(
+          (value) => sock.write(`${JSON.stringify({ id: msg.id, ok: true, value })}\n`),
+          (e) => sock.write(`${JSON.stringify({ id: msg.id, ok: false, value: e.message })}\n`),
+        );
     }
   });
   sock.on('close', () => clients.delete(c));
@@ -691,6 +706,25 @@ else {
     await settle();
     rows = await screen();
     check(rows.some((l) => /\+ Gemini \(Antigravity\)/.test(l)), '/settings opens it too');
+    // an engine's Sign in: what it prints shows, and Esc cancels it
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle();
+    for (let i = 0; i < 10 && !(await screen()).some((l) => /›\s+Sign in/.test(l)); i++) {
+      await tmux('send-keys', '-t', S, 'Down');
+      await settle(150);
+    }
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle(200);
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle(800);
+    rows = await screen();
+    check(rows.some((l) => /https:\/\/auth\.example\.com\/oauth\/authorize\?state=xyz/.test(l)) && rows.some((l) => /esc cancel signing in/.test(l)), 'signing in shows the page to open, and that Esc cancels');
+    await tmux('send-keys', '-t', S, 'Escape');
+    await settle(800);
+    rows = await screen();
+    check(heard.some((h) => h.cancelled) && rows.some((l) => /Signing in is cancelled/.test(l)), 'Esc cancels a sign-in that’s waiting');
+    await tmux('send-keys', '-t', S, 'Escape');
+    await settle(500);
     await tmux('send-keys', '-t', S, 'Escape');
     await settle(300);
     // CHECK_PEEK=<file>: what the console looked like, for a person to look at
