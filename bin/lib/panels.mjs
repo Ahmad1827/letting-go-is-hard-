@@ -73,7 +73,7 @@ export function peoplePanel(ui) {
         const m = modelOf(a);
         const changed = pending.has(a.id) ? c.yellow('•') : ' ';
         const extras = [a.ideas ? 'ideas' : '', a.skills?.length ? `${a.skills.length} skill${a.skills.length > 1 ? 's' : ''}` : '', a.team ? a.team : ''].filter(Boolean).join(' · ');
-        const line = `${mark} ${pad(who(a.name), 9)} ${pad(c.dim(a.doing), 18)} ${pad(e?.name ?? a.engine, 14)} ${pad(here ? c.bold(`‹ ${modelName(e, m)} ›`) : modelName(e, m), 22)}${changed} ${c.dim(extras)}`;
+        const line = `${mark} ${pad(who(a.name), 9)} ${pad(c.dim(a.doing), 18)} ${pad(e?.name ?? a.engine, 14)} ${pad(here ? c.bold(`‹ ${modelName(e, m)} ›`) : modelName(e, m), 22)}${changed} ${c.dim([extras, here && e?.account ? e.account : ''].filter(Boolean).join(' · '))}`;
         out.push(fit(line, w));
       });
       const sel = list[at];
@@ -342,7 +342,7 @@ export function newTeamPanel(ui, given = '') {
         const e = engineOf(s.engine);
         const here = seatRow(i) === field;
         const model = here ? c.bold(`‹ ${modelName(e, s.model)} ›`) : modelName(e, s.model);
-        const by = filled[i] ? c.dim(`→ ${filled[i].name} (free)`) : c.dim('→ someone new');
+        const by = `${filled[i] ? c.dim(`→ ${filled[i].name} (free)`) : c.dim('→ someone new')}${here && e?.account ? c.dim(` · ${e.account}`) : ''}`;
         return `${mark(seatRow(i))} ${pad(c.dim(i ? `Worker ${i}` : 'Lead'), 10)} ${pad(e?.name ?? s.engine, 14)} ${pad(model, 24)} ${by}`;
       });
       // a long team: the seats around the one chosen

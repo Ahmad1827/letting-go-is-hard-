@@ -150,7 +150,7 @@ const METHODS = {
     return { agent: name.toLowerCase(), name };
   },
   engines: () => [
-    { id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5' }, skills: true },
+    { id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, account: 'me@example.com', models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5' }, skills: true },
     { id: 'codex', name: 'Codex', harness: 'Codex', default: false, models: ['gpt-5.5', 'gpt-5.5-mini'], labels: {}, skills: false },
   ],
   settings: ({ page }) => pageNow(page),
@@ -574,6 +574,8 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
   check(r.code === 0 && hiredNow.join(' ') === 'claude/claude-opus-5-5 claude/claude-sonnet-5-5 codex/gpt-5.5' && heard.some((h) => h.team === 'Mixed' && h.workers.length === 2), 'lgih team new Mixed --seats opus,sonnet,codex/gpt-5.5 hires each on its model and makes the team');
   office.teams = office.teams.filter((x) => x.name !== 'Mixed');
   for (const a of office.agents) if (a.team === 'Mixed') a.team = null;
+  const listed = await lgih('engines');
+  check(/Claude Code \(new hires\) me@example\.com/.test(listed.out), 'lgih engines shows the email each engine is signed in with');
   const beforeAdd = heard.length;
   const add = await lgih('engines', 'add', 'gpt');
   check(add.code === 0 && heard.slice(beforeAdd).filter((h) => h.add === 'codex').length === 2 && /Codex is added: GPT-5\.5, GPT-5\.5 mini/.test(add.out), 'lgih engines add gpt signs in when it has to, then adds Codex with its models');
