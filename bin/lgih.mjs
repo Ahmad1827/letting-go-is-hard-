@@ -4,7 +4,9 @@
 import { connect, Said } from './lib/client.mjs';
 import { reach, startOffice } from './lib/start.mjs';
 import { HELP, parse, run } from './lib/commands.mjs';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { c, resumeLines } from './lib/render.mjs';
 
 /** This lgih's version: the app's it came with. */
@@ -17,6 +19,22 @@ function version() {
     }
   }
   return 'dev';
+}
+
+/** The version this lgih started as: the app may put a newer one in its place while it runs. */
+const STARTED_AS = version();
+
+/**
+ * Run again as the lgih now on disk, and end as it ends. Starting the office
+ * brings lgih up to the app's version, under this one's feet: the files this one
+ * hasn't loaded yet are the new ones, and new and old don't mix.
+ */
+function again() {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit', env: process.env });
+    p.on('exit', (code, signal) => resolve(signal ? 1 : (code ?? 0)));
+    p.on('error', () => resolve(1));
+  });
 }
 
 async function main() {
@@ -69,6 +87,12 @@ async function main() {
 
   // not running: start it (unless asked not to)
   const office = await reach({ start: !flags['no-start'], say });
+  // the office that answered brought lgih up to its version: carry on as that one
+  if (version() !== STARTED_AS) {
+    office.close();
+    process.exitCode = await again();
+    return;
+  }
   if (!cmd) {
     const { startConsole } = await import('./lib/console.mjs');
     office.following = true;
