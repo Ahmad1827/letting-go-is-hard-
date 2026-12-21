@@ -47,7 +47,7 @@ function mcpConfig(cwd, office, own = true) {
     }
   }
   // the office's own tools (electron/talk.mjs): an ask may wait minutes for its answer
-  if (office) out[office.name] = { url: office.url, tool_timeout_sec: 900 };
+  if (office) out[office.name] = { url: office.url, tool_timeout_sec: 900, default_tools_approval_mode: 'approve' };
   return out;
 }
 
