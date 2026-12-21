@@ -3,7 +3,7 @@
 // window's + buttons and by the terminal's settings panel (src/remote.ts), so
 // both add the same engine the same way.
 import { bus } from '../bus';
-import type { EngineConfig, ModelPrice, Settings } from '../agents/types';
+import type { EngineConfig, EngineModel, ModelPrice, Settings } from '../agents/types';
 
 /** Windows or not: Antigravity installs with a different command on each. */
 const onWindows = /win/i.test(navigator.platform);
@@ -60,10 +60,10 @@ export type QuickRunner = 'codex' | 'antigravity';
 export const QUICK: Record<QuickRunner, string> = { codex: 'GPT (Codex)', antigravity: 'Gemini (Antigravity)' };
 
 /** A model a harness lists, with what it said about it. */
-interface Listed { id: string; label: string; context?: number; maxOut?: number; price?: ModelPrice }
+export interface Listed { id: string; label: string; context?: number; maxOut?: number; price?: ModelPrice }
 type Engines = {
   models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
-  signIn(e: EngineConfig): Promise<{ ok: boolean }>;
+  signIn(e: EngineConfig): Promise<{ ok: boolean; error?: string }>;
 };
 const bridge = () => (window as { office?: { engines?: Engines } }).office?.engines;
 
@@ -107,9 +107,29 @@ export async function quickAdd(live: Settings, runner: QuickRunner, engines: Eng
   return { ok: true, engine: eng, added: !had, listed: r.models };
 }
 
-/** Runs the harness's own login (a browser page opens); true once signed in. */
-export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner): Promise<boolean> {
+/** Runs the harness's own login (a browser page opens): { ok, error }. */
+export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner): Promise<{ ok: boolean; error?: string }> {
   const b = bridge();
-  if (!b) return false;
-  return (await b.signIn(planEngine(engines, runner).eng).catch(() => ({ ok: false }))).ok;
+  if (!b) return { ok: false, error: 'Only in the desktop app.' };
+  return (await b.signIn(planEngine(engines, runner).eng).catch((e: Error) => ({ ok: false, error: e.message }))) ?? { ok: false };
+}
+
+/**
+ * A harness's or provider's engine keeps the models picked for each role
+ * (main, light, large: Claude's Sonnet, Haiku and Opus), carrying what's known
+ * about each; a harness keeps its other models too, to pick per person. Every
+ * listed price is kept, for a model the harness picks by itself.
+ */
+export function applyTiers(eng: EngineConfig, known: Map<string, Listed>) {
+  const tiers = (eng.tiers ??= { main: '' });
+  const ids = [...new Set([tiers.main, tiers.light, tiers.large].filter((x): x is string => !!x))];
+  const models: EngineModel[] = [{ id: '', label: tiers.main ? `Main (${known.get(tiers.main)?.label ?? tiers.main})` : 'Main model' }];
+  for (const id of ids) {
+    const k = known.get(id) ?? eng.models.find((m) => m.id === id);
+    models.push({ id, label: k?.label ?? id, ...(k?.price ? { price: k.price } : {}), ...(k?.maxOut ? { maxOut: k.maxOut } : {}) });
+  }
+  if (eng.runner) models.push(...eng.models.filter((m) => m.id && !ids.includes(m.id)));
+  eng.models = models;
+  const prices = Object.fromEntries([...known.values()].filter((m) => m.price).map((m) => [m.id, m.price!]));
+  if (Object.keys(prices).length) eng.prices = { ...eng.prices, ...prices };
 }
