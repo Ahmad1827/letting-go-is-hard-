@@ -460,7 +460,10 @@ How to do it:
 /** The owner's words (already said as "<owner> says: ..." or passed on by a colleague), answered by someone free. */
 const CHAT = (said: string) => `${said}
 
-(If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do, work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed. Don't explore much.)`;
+(If that's a question or a chat, just answer it briefly, with no pitch block. If it's something for you to do (anything that needs files changed, even one), work out which project it's about and end with the pitch block describing the job: you'll start on it right away, no approval needed, and can change files then. Don't explore much.)`;
+
+/** A reply to the owner that stopped short of something it was asked to do, waiting for a go-ahead nobody needs to give. */
+const HELD_BACK = /\b(?:research(?:-only)? mode|read-only|can(?:'|no)t (?:create|write|change|edit|make|modify)|(?:once|when|if) (?:this|it)(?: is|'s)? approved|haven't (?:written|created|made|changed|done|edited)|(?:need|needs|waiting for) (?:your |an? )?(?:approval|go-ahead|ok)\b)/i;
 
 const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
@@ -2453,7 +2456,12 @@ export class RealCrew implements Crew {
         s.ordersPictures = [];
         void this.startWork(agentId, s.idea);
       } else if (s.idea) this.pitchOrStart(agentId, `Has an idea for ${s.idea.project}, waiting to see ${OWNER}`);
-      else if (msg.ok && s.chatting) {
+      else if (msg.ok && s.chatting && !asked && !s.nudged && HELD_BACK.test(msg.text)) {
+        // asked to do something, and stopped short waiting for an OK nobody needs to give: once, tell them to go on
+        s.nudged = true;
+        s.asker = asked;
+        this.send(agentId, `You don't need an OK for that: ${OWNER} asked for it. End with the pitch block describing it and you'll start right away, able to change files.`);
+      } else if (msg.ok && s.chatting) {
         // answered the owner; back to waiting, and the countdown to a pitch starts again
         s.chatting = null;
         this.research(agentId);
