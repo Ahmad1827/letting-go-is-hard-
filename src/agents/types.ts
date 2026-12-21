@@ -68,6 +68,8 @@ export interface Idea {
   size?: 'small' | 'medium' | 'large';
   /** The git branch the work will happen on. */
   branch: string;
+  /** What they said along with the pitch: what they found looking into it, so the work doesn't find it all again. */
+  found?: string;
   /** Set when a team manager pitches for the whole team. */
   team?: string;
   /** The owner's own words, when the work is what they asked for rather than the agent's idea. */

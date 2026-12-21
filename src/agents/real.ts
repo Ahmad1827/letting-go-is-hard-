@@ -128,6 +128,8 @@ interface Staff {
   lastModel?: string;
   /** In the middle of a turn: something was sent and its result hasn't come yet. */
   inTurn?: boolean;
+  /** Their current conversation is a lean one (looking around for an idea): not one to pick a chat up in. */
+  leanSession?: boolean;
   /** The model that last answered, as the provider said it. */
   answeredBy?: string;
   /** A model that answered instead of the one picked for them, already pointed out. */
@@ -1193,9 +1195,14 @@ export class RealCrew implements Crew {
     return team?.job && s.role === 'manager' ? team.workers.map((w) => this.nameOf(w)) : [];
   }
 
+  /** The terminal's folder a message is about (see remote.ts withProject), or ''. */
+  private hereIn(text: string) {
+    return [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`)) ?? '';
+  }
+
   /** About the terminal's folder, while their last job was somewhere else: a new job, not more of that one. */
   private elsewhere(s: Staff, text: string) {
-    const about = [...this.here].find((p) => text.includes(`project at ${p},`) || text.includes(`project at ${p}.`));
+    const about = this.hereIn(text);
     return !!about && s.last?.idea.path !== about;
   }
 
@@ -1850,8 +1857,14 @@ export class RealCrew implements Crew {
     // just looking for an idea of their own (nothing the owner asked): the cheap model and a lean session
     const looking = !s.orders && (prompt === undefined || prompt === LOOK_AROUND || prompt === RESUME_RESEARCH);
     const text = (prompt ?? LOOK_AROUND) + avoid + (looking && prompt !== RESUME_RESEARCH ? this.projectsBrief() : '');
+    // about the folder the owner's terminal is in: looked into there (its CLAUDE.md and all), so the work
+    // can carry on in the same conversation instead of starting over (see soloWork)
+    const at = looking ? '' : this.hereIn(text);
+    // a question or a chat picks their last chat there back up, so they remember what they were told and said
+    // (it re-reads from the cache instead of starting over); looking for ideas starts afresh, lean
+    if (!looking && s.session && s.session.cwd === at && !s.leanSession) s.resumeNext = true;
     // researching only ever ends in an answer or a pitch block, never in the work itself
-    this.launch(agentId, { model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
+    this.launch(agentId, { ...(at ? { cwd: at } : {}), model: looking ? this.pitchModel(s) : s.model || undefined, system, prompt: content(text, pictures), mode: 'default', lean: looking, effort: this.quickEffort });
     // say what they're on: an order, a message to answer, or ideas of their own
     this.note(agentId, s.orders ? 'Working out what that means' : s.chatting ? (s.asker ? `Looking into what ${s.asker} asked` : 'Looking into it') : 'Looking through the projects for something to improve');
     this.emitNow(agentId, 'thinking');
@@ -2012,7 +2025,11 @@ export class RealCrew implements Crew {
       const fit = this.fitFor(s, idea);
       s.lighter = fit.lighter;
       if (fit.note) this.note(agentId, fit.note);
-      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
+      // looked into in this very folder, on the model doing the work: carry on in that conversation, which
+      // knows what was found and said (a fresh one would pay to read everything again, and find it again)
+      const carryOn = !!idea.here && !fit.lighter && !fit.model && s.session?.cwd === place.cwd && !s.leanSession;
+      if (carryOn) s.resumeNext = true;
+      this.launch(agentId, { cwd: place.cwd, model: fit.model ?? (s.model || undefined), system: (idea.here ? WORK_HERE_PROMPT(s.name) : WORK_PROMPT(s.name, !idea.path, !!idea.handoff)) + (fit.lighter ? SMALL_JOB : ''), prompt: content(carryOn ? `Go ahead: do it now, here. You can change files in this folder.\n\n${jobBrief(idea, true)}` : jobBrief(idea), idea.pictures), mode: this.workMode(place.mode), ...(fit.effort !== undefined ? { effort: fit.effort, fullEffort: fit.full } : {}) });
     } catch (e) {
       this.setupFailed(agentId, idea, `Couldn't set up the work: ${(e as Error).message}`);
     }
@@ -2167,6 +2184,7 @@ export class RealCrew implements Crew {
     const model = s.model || (cfg.model ?? this.defaultModel(s));
     s.lastModel = model ?? '';
     s.inTurn = true;
+    if (!resume) s.leanSession = !!cfg.lean;
     this.bridge.start(agentId, { ...cfg, system, prompt, resume, effort, noMcp, noSubagents, engine: s.engine, model, exact: !!s.model, skills: s.skills }).catch((e: Error) => {
       s.alive = false;
       this.note(agentId, `Couldn't start ${harnessName(engineIn(this.settings, s.engine))}: ${e.message}`);
@@ -2247,6 +2265,7 @@ export class RealCrew implements Crew {
             this.parseInstalls(agentId, s, part.text);
             const idea = this.parsePitch(s, part.text);
             if (idea && (s.phase === 'research' || s.phase === 'queued')) {
+              if (shown) idea.found = shown;
               s.idea = idea;
               this.note(agentId, `${s.orders || !this.pitching ? 'Got it' : 'Pitch ready'}: "${idea.title}" (${idea.project})`);
             }
@@ -2737,10 +2756,12 @@ function withText(message: Content, more: string): Content {
 const pictureNote = (pictures?: Picture[]) => (pictures?.length ? ` [${pictures.length} picture${pictures.length > 1 ? 's' : ''}]` : '');
 
 /** What the agent is told when the work starts. */
-function jobBrief(idea: Idea) {
+/** The job as the one doing it is told; `known`: in the conversation it was looked into in, which knows what was found. */
+function jobBrief(idea: Idea, known = false) {
   const plan = idea.steps.length ? `\n\nPlan:\n${idea.steps.map((t) => `- ${t}`).join('\n')}` : '';
   const orders = idea.orders ? `\n\n${OWNER}'s own words: "${idea.orders}"` : '';
-  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}${idea.handoff ? HANDOFF_WORK(idea) : ''}`;
+  const found = idea.found && !known ? `\n\nWhat you found while looking into it:\n${short(idea.found, 1500)}` : '';
+  return `Job: ${idea.title} (${idea.project})\n${idea.summary}${plan}${orders}${found}${idea.handoff ? HANDOFF_WORK(idea) : ''}`;
 }
 
 function rel(p: unknown, root: string) {
