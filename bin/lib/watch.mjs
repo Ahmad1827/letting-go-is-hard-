@@ -102,16 +102,21 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
     }
   }
 
+  /** One terminal line, as this stream shows it. */
+  function show(data) {
+    if (brief) return short(data);
+    // the office's own notes are chatter in a live stream, except a few worth knowing
+    if (quiet && data.entry.k === 'note' && !WORTH.test(data.entry.text)) return;
+    const text = termLine(data.entry, { indent: '' });
+    const pad = ' '.repeat(Math.max(0, 8 - data.name.length));
+    print(text.split('\n').map((l, i) => `${i ? ' '.repeat(10) : `${who(data.name)}${pad}  `}${l}`).join('\n'));
+  }
+
   const stop = await office.listen((event, data) => {
     switch (event) {
       case 'line': {
         if (!wanted(data.agent, data.name)) return;
-        if (brief) return short(data);
-        // the office's own notes are chatter in a live stream, except a few worth knowing
-        if (quiet && data.entry.k === 'note' && !WORTH.test(data.entry.text)) return;
-        const text = termLine(data.entry, { indent: '' });
-        const pad = ' '.repeat(Math.max(0, 8 - data.name.length));
-        print(text.split('\n').map((l, i) => `${i ? ' '.repeat(10) : `${who(data.name)}${pad}  `}${l}`).join('\n'));
+        show(data);
         return;
       }
       case 'agents': {
@@ -142,5 +147,7 @@ export async function follow(office, print, { only = [], quiet = false, brief = 
       default:
     }
   });
-  return { stop, status, teams: () => teams, agents: () => agents, cut: () => cut };
+  /** Lines from before, shown the way they would have been as they came ({agent, name, entry}, oldest first). */
+  const replay = (list) => list.forEach(show);
+  return { stop, status, teams: () => teams, agents: () => agents, cut: () => cut, replay };
 }

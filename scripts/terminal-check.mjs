@@ -102,10 +102,21 @@ const METHODS = {
     return { agent: 'dan', name: 'Dan', decision };
   },
   hire: () => {
-    office.agents.push(agent('eve', 'Eve'));
+    const name = ['Eve', 'Fay', 'Gus', 'Hal'].find((x) => !office.agents.some((a) => a.name === x)) ?? 'Ivy';
+    office.agents.push(agent(name.toLowerCase(), name));
     emit('agents', office.agents);
-    return { agent: 'eve', name: 'Eve' };
+    return { agent: name.toLowerCase(), name };
   },
+  engines: () => [{ id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-opus-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5' }, skills: true }],
+  'team.create': ({ name, manager, workers }) => {
+    heard.push({ team: name, manager, workers });
+    office.teams = [...office.teams, { id: `t${office.teams.length + 1}`, name, manager, workers, task: null }];
+    for (const who of [manager, ...workers]) Object.assign(office.agents.find((a) => a.name === who) ?? {}, { team: name });
+    emit('agents', office.agents);
+    emit('teams', office.teams);
+    return { team: name, manager, workers };
+  },
+  resume: () => [],
 };
 
 const server = net.createServer((sock) => {
@@ -305,6 +316,142 @@ check(sk.lines(100).filter((l) => /\[.\]/.test(l)).length === 1, 'typing filters
 sk.key(' ', { name: 'space' });
 sk.key(undefined, { name: 'return' });
 check(calls.some(([m, p]) => m === 'skills.set' && p.skills.join() === 's1,s3') && shut === 2, 'space picks, Enter saves exactly what’s ticked');
+
+// ---------------------------------------------------------------- the teams' tiles and the new-team panel
+
+console.log('teams:');
+const { createBand } = await import('../bin/lib/tiles.mjs');
+let current = null;
+const band = createBand({
+  current: () => current,
+  tiles: () => [
+    { key: null, title: 'Office', lines: ['Ann ● Read README.md', 'Bob says hi'], status: '● 2 working' },
+    { key: 'Backend', title: 'Backend', lines: ['Dan ● Edit api.ts'], status: '1 free', needs: true },
+    { key: 'new' },
+  ],
+  left: () => ['Letting Go Is Hard', '▸ Office', 'click a tile', ''],
+});
+const rows = band.lines(120);
+check(rows.length === 4 && rows.every((r) => visible(r) <= 120), 'the band is four rows, never wider than the window');
+check(/Office/.test(rows[0]) && /Backend/.test(rows[0]) && /new team/.test(rows[1]) && /Ann ● Read/.test(rows[1]) && /Dan ● Edit/.test(rows[1]), 'a tile each: the office, each team with its last lines, and + new team last');
+const col = (row, text) => visible(row.slice(0, row.indexOf(text))) + 1;
+check(band.hit(col(rows[0], 'Backend'), 2) === 'Backend' && band.hit(col(rows[1], 'new team'), 3) === 'new' && band.hit(col(rows[0], 'Office'), 1) === null, 'a click lands on the tile under it');
+check(band.hit(2, 2) === undefined && band.hit(col(rows[0], 'Backend'), 5) === undefined, 'a click beside or below the tiles is nobody’s');
+current = 'Backend';
+check(/┏━ (\x1b\[[\d;]*m)*Backend/.test(band.lines(120)[0]) && !/┏/.test(band.lines(120)[0].slice(0, band.lines(120)[0].indexOf('Office'))), 'the one being shown stands out (a heavy border)');
+const narrow = band.lines(64);
+check(narrow.every((r) => visible(r) <= 64) && narrow.some((r) => /new team/.test(r)), 'on a narrow window fewer tiles fit, and + new team is still there');
+
+const { newTeamPanel } = await import('../bin/lib/panels.mjs');
+const made = [];
+const teamUi = {
+  ...ui,
+  teams: () => [{ name: 'Alpha' }],
+  agents: () => [agent('ann', 'Ann'), agent('bob', 'Bob', { activity: 'thinking' }), agent('cat', 'Cat', { team: 'Alpha' })],
+  office: {
+    call: async (method, params) => {
+      made.push([method, params]);
+      if (method === 'hire') return { agent: `h${made.length}`, name: `New${made.length}` };
+      if (method === 'team.create') return { team: params.name, manager: params.manager, workers: params.workers };
+      return {};
+    },
+  },
+  print: () => {},
+  close: () => {},
+  view: (name) => made.push(['view', name]),
+  engines: [
+    { id: 'claude', name: 'Claude Code', models: ['claude-opus-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5' }, default: true },
+    { id: 'codex', name: 'Codex', models: ['gpt-5.5'], labels: {} },
+  ],
+};
+const nt = newTeamPanel(teamUi);
+check(nt.lines(100).some((l) => /Name\s+Bravo/.test(l)), 'a new team is offered the first name not taken (Alpha is)');
+for (const ch of 'Web') nt.key(ch, { name: ch.toLowerCase() });
+check(nt.lines(100).some((l) => /Name\s+Web/.test(l)), 'typing replaces the suggested name');
+nt.key(undefined, { name: 'down' });
+nt.key(undefined, { name: 'right' });
+nt.key(undefined, { name: 'down' });
+nt.key(undefined, { name: 'down' });
+nt.key(undefined, { name: 'right' });
+check(nt.lines(100).some((l) => /People\s+.*4.*a lead and 3/.test(l)) && nt.lines(100).some((l) => /Opus 5\.5/.test(l)), '←→ sets how many people and the model for new hires');
+nt.key(undefined, { name: 'return' });
+await new Promise((r) => setTimeout(r, 20));
+const hires = made.filter(([m]) => m === 'hire');
+const created = made.find(([m]) => m === 'team.create')?.[1];
+check(hires.length === 3 && hires.every(([, p]) => p.model === 'claude-opus-5-5' && p.engine === 'claude'), 'Enter hires who’s missing, on that engine and model (Ann is free and goes first; Bob is busy, Cat is on a team)');
+check(created?.name === 'Web' && created.manager === 'Ann' && created.workers.length === 3, 'then makes the team, the free one leading');
+check(made.at(-1)?.[0] === 'view' && made.at(-1)[1] === 'Web', 'and the console switches to the new team’s terminal');
+
+// ---------------------------------------------------------------- the console in a real terminal (tmux), clicked
+
+const hasTmux = await new Promise((r) => execFile('tmux', ['-V'], (err) => r(!err)));
+if (!hasTmux) console.log('the console in a terminal: skipped (no tmux)');
+else {
+  console.log('the console in a terminal:');
+  const S = `lgihcheck${process.pid}`;
+  const tmux = (...args) => new Promise((r) => execFile('tmux', args, { env }, (err, out) => r(String(out ?? ''))));
+  const screen = async () => (await tmux('capture-pane', '-p', '-t', S)).split('\n');
+  const settle = (ms = 700) => new Promise((r) => setTimeout(r, ms));
+  /** Click where some text shows in the band (the first four rows). */
+  const click = async (text) => {
+    const rows = await screen();
+    const y = rows.slice(0, 4).findIndex((l) => l.includes(text));
+    if (y < 0) return false;
+    const x = [...rows[y].slice(0, rows[y].indexOf(text))].length + 1;
+    await tmux('send-keys', '-t', S, '-l', `\x1b[<0;${x};${y + 1}M\x1b[<0;${x};${y + 1}m`);
+    return true;
+  };
+  await tmux('new-session', '-d', '-s', S, '-x', '140', '-y', '40', `env LETTING_GO_HOME=${home} LETTING_GO_NO_START=1 NO_COLOR=1 ${process.execPath} ${LGIH}`);
+  try {
+    await settle(2500);
+    let rows = await screen();
+    check(/Office/.test(rows[0]) && /Backend/.test(rows[0]) && rows.slice(0, 4).some((l) => /\+ new team/.test(l)), 'the band shows a tile for the office, each team, and + new team');
+    check(/▸ Office/.test(rows.slice(0, 4).join('\n')) && /┏━ Office/.test(rows[0]), 'it starts on the whole office, its tile standing out');
+    check(await click('Backend'), 'the Backend tile is there to click');
+    await settle();
+    rows = await screen();
+    check(/▸ Backend/.test(rows.slice(0, 4).join('\n')) && /┏━ Backend/.test(rows[0]), 'clicking it switches to the Backend terminal');
+    check(rows.some((l) => /── Backend: Dan leads/.test(l)) && rows.some((l) => /Dan\s+earlier/.test(l)), 'which shows what the team said lately');
+    check(!rows.join('\n').includes('<0;'), 'the click doesn’t end up typed into the line');
+    const modes = await tmux('display-message', '-p', '-t', S, '#{mouse_standard_flag}#{mouse_sgr_flag}');
+    check(modes.trim() === '11', 'the console asked the terminal for clicks (SGR mouse reports)');
+    await tmux('send-keys', '-t', S, '-l', '\x1b[<64;10;10M');
+    await settle(300);
+    const wheel = await tmux('display-message', '-p', '-t', S, '#{mouse_standard_flag}');
+    await tmux('send-keys', '-t', S, 'Left');
+    await settle(300);
+    const back = await tmux('display-message', '-p', '-t', S, '#{mouse_standard_flag}');
+    check(wheel.trim() === '0' && back.trim() === '1', 'the wheel gives the mouse back so the terminal can scroll, and a key takes it again');
+    await tmux('send-keys', '-t', S, '-l', 'hello team');
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle();
+    check(heard.some((h) => h.to === 'Backend' && h.text === 'hello team'), 'what’s typed there goes to the team');
+    await tmux('send-keys', '-t', S, 'F5');
+    await settle();
+    rows = await screen();
+    check(rows.some((l) => /New team/.test(l)) && rows.some((l) => /Name\s+Alpha/.test(l)), 'F5 opens the new-team panel, with a name ready');
+    await tmux('send-keys', '-t', S, 'Enter');
+    await settle(1500);
+    rows = await screen();
+    const t = heard.find((h) => h.team === 'Alpha');
+    check(t && t.workers.length === 2, 'Enter makes a team of three (free people first, then new hires)');
+    check(/Alpha/.test(rows[0]) && /▸ Alpha/.test(rows.slice(0, 4).join('\n')), 'its tile appears, and the console is on its terminal');
+    await tmux('send-keys', '-t', S, 'M-1');
+    await settle();
+    rows = await screen();
+    check(/▸ Office/.test(rows.slice(0, 4).join('\n')), 'alt+1 goes back to the whole office');
+    check(await click('new team'), 'the + new team tile is there to click');
+    await settle();
+    rows = await screen();
+    check(rows.some((l) => /New team/.test(l)) && rows.some((l) => /Name\s+Bravo/.test(l)), 'clicking it opens the panel too, with the next name');
+    await tmux('send-keys', '-t', S, 'Escape');
+    await settle(300);
+    // CHECK_PEEK=<file>: what the console looked like, for a person to look at
+    if (process.env.CHECK_PEEK) writeFileSync(process.env.CHECK_PEEK, (await screen()).join('\n'));
+  } finally {
+    await tmux('kill-session', '-t', S);
+  }
+}
 
 server.close();
 for (const c of clients) c.sock.destroy();

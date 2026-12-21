@@ -9,13 +9,18 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { HOME, Said } from './client.mjs';
 import { folderHere, pickFree, parse, run, words } from './commands.mjs';
 import { c, modelText, needsYou, resumeLines, who } from './render.mjs';
-import { peoplePanel, skillsPanel } from './panels.mjs';
+import { newTeamPanel, peoplePanel, skillsPanel } from './panels.mjs';
+import { createBand } from './tiles.mjs';
 import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
 import { follow } from './watch.mjs';
+
+/** The office's own notes worth a place in a tile's preview. */
+const WORTH = /ready for review|merged|shipped|hold|stopped|signed out|limit|failed|error|couldn/i;
 
 const BUSY = new Set(['thinking', 'reading', 'writing', 'running', 'talking', 'done', 'collecting']);
 
@@ -27,6 +32,11 @@ const HELP = `${c.bold('Talking')}
 ${c.bold('Seeing')}
   /status   /log <agent> [-n 40]   /watch <agent|team|all>   /detail (everything, or short again)
   ctrl+o or /more [agent]   the last thing cut short (a very long message, an error), in full
+${c.bold('Teams')}
+  The tiles at the top: the whole office, each team, and + new team. Click one (or F4 / shift+F4,
+  alt+1..9) to switch to that terminal: you see that team's work, and what you type goes to the team.
+  F5 or /team new          a new team in a few keys: name, how many, engine and model
+  /view <team|office>      switch without the mouse (shift+drag selects text while the mouse is on)
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
   F3 or /skills [agent]    what someone may use
@@ -40,10 +50,10 @@ ${c.bold('People')}
   /show (the window)   /clear   /help   /quit (or Ctrl+D)`;
 
 /** Other words for a command. */
-const ALIAS = { teams: 'team' };
+const ALIAS = { teams: 'team', go: 'view' };
 
 /** The console's own commands, and lgih's (which it runs with a slash). */
-const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more'];
+const OWN = ['help', 'quit', 'exit', 'to', 'watch', 'detail', 'quiet', 'clear', 'task', 'people', 'skills', 'more', 'view'];
 const LGIH = ['status', 'log', 'approve', 'deny', 'answer', 'pitch', 'pitches', 'hire', 'hold', 'reopen', 'stop', 'fire', 'team', 'engines', 'model', 'engine', 'ideas', 'auto', 'warm', 'show', 'tell', 'resume'];
 
 export async function startConsole(office) {
@@ -52,7 +62,13 @@ export async function startConsole(office) {
   let brief = true;
   /** What the status bar shows, kept up to date from the office's events. */
   const first = await office.call('status');
-  const state = { agents: first.agents, approvals: first.approvals, pitch: first.pitch, shipped: first.shipped, pace: first.pacer, autoApprove: first.autoApprove };
+  const state = { agents: first.agents, teams: first.teams, approvals: first.approvals, pitch: first.pitch, shipped: first.shipped, pace: first.pacer, autoApprove: first.autoApprove };
+  /** The terminal being shown: null for the whole office, or a team's name. */
+  let view = null;
+  /** The last person talked to, for when the office's terminal is shown again. */
+  let person = null;
+  /** Each terminal's last couple of lines, for its tile ('' is the whole office's). */
+  const previews = new Map();
   let engines = [];
   const loadEngines = () =>
     office
@@ -76,11 +92,84 @@ export async function startConsole(office) {
   /** This turn's tokens for each, as the office last said. */
   const turns = new Map(first.agents.map((a) => [a.id, a.turn ?? 0]));
   const live = createLive({ agents: () => state.agents, usage: () => turns });
-  const screen = createScreen({ bar: (w) => statusBar(state, w), live: () => live.lines() });
+  const band = createBand({
+    current: () => view,
+    tiles: () => tilesOf(state, previews),
+    left: (hidden) => {
+      const t = view && state.teams.find((x) => x.name === view);
+      return [
+        `${c.bold('Letting Go Is Hard')} ${c.dim(office.version)}`,
+        t ? `${c.cyan('▸')} ${c.bold(t.name)} ${c.dim(`${t.manager} leads ${t.workers.join(', ')}`)}` : `${c.cyan('▸')} ${c.bold('Office')} ${c.dim('everyone')}`,
+        c.dim(t ? 'typing goes to the team' : '@name to talk · /help'),
+        c.dim(`click a tile · F4 · F5 new${hidden ? ` · ${hidden} more` : ''}`),
+      ];
+    },
+  });
+  const screen = createScreen({ bar: (w) => statusBar(state, w), live: () => live.lines(), band });
 
   const names = () => [...(latest?.agents() ?? []).map((a) => a.name.toLowerCase()), ...(latest?.teams() ?? []).map((t) => t.name.toLowerCase()), 'all'];
+
+  // ---- the mouse: clicks on the tiles. What's typed goes to readline through `input`, with the
+  // mouse's own reports taken out first (readline would type them into the line)
+  const input = new PassThrough();
+  const keys = process.stdin;
+  Object.assign(input, {
+    isTTY: !!keys.isTTY,
+    setRawMode(on) {
+      keys.setRawMode?.(on);
+      return input;
+    },
+  });
+  let carry = '';
+  keys.on('data', (chunk) => {
+    let s = carry + chunk.toString('utf8');
+    carry = '';
+    s = s.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, (_, b, x, y, kind) => {
+      onMouse(Number(b), Number(x), Number(y), kind === 'M');
+      return '';
+    });
+    // a report cut in two by the read: the rest comes with the next one
+    const cut = /\x1b\[<[\d;]*$/.exec(s);
+    if (cut) {
+      carry = cut[0];
+      s = s.slice(0, cut.index);
+    }
+    if (s) input.write(s);
+  });
+  keys.on('end', () => input.end());
+  const mouseOn = screen.tty && !process.env.LGIH_NO_MOUSE;
+  let mouseIs = false;
+  let mouseTimer = null;
+  /** Report clicks (and the wheel) to the console, or give the mouse back to the terminal. */
+  const mouse = (on) => {
+    if (!mouseOn || on === mouseIs) return;
+    mouseIs = on;
+    process.stdout.write(on ? '\x1b[?1000h\x1b[?1006h' : '\x1b[?1000l\x1b[?1006l');
+  };
+  /** After the wheel, the terminal scrolls its own history until a key is pressed (or a while has passed). */
+  const mouseBack = () => {
+    clearTimeout(mouseTimer);
+    mouseTimer = null;
+    mouse(true);
+  };
+  function onMouse(button, x, y, press) {
+    // the wheel: let the terminal scroll back, the way it would without the console
+    if (button >= 64) {
+      mouse(false);
+      clearTimeout(mouseTimer);
+      mouseTimer = setTimeout(mouseBack, 15_000);
+      return;
+    }
+    if (!press || (button & 3) !== 0) return;
+    const key = band.hit(x, y);
+    if (key === undefined) return;
+    if (key === 'new') return openNewTeam();
+    void setView(key);
+  }
+
   const rl = readline.createInterface({
-    input: process.stdin,
+    input,
+    terminal: !!keys.isTTY,
     output: process.stdout,
     history,
     historySize: 500,
@@ -114,7 +203,7 @@ export async function startConsole(office) {
   const rowsOf = (text) => String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(visible(l) / (process.stdout.columns || 80))), 0);
   /** Everything keyed moves up by what was just printed. */
   const moved = (rows) => {
-    const room = (process.stdout.rows || 24) - 4;
+    const room = (process.stdout.rows || 24) - screen.top - 4;
     for (const [k, up] of keyed) up + rows >= room ? keyed.delete(k) : keyed.set(k, up + rows);
   };
   /** Show something above where they're typing, keeping what they've typed. */
@@ -137,6 +226,8 @@ export async function startConsole(office) {
   const ui = {
     office,
     agents: () => state.agents,
+    teams: () => state.teams,
+    view: (name) => void setView(name),
     get engines() {
       return engines;
     },
@@ -210,8 +301,20 @@ export async function startConsole(office) {
       for (const u of data) turns.set(u.agent, u.turn);
       return;
     }
+    if (event === 'line') {
+      const said = previewOf(data);
+      if (!said) return;
+      const team = state.agents.find((a) => a.id === data.agent)?.team ?? null;
+      for (const key of team ? ['', team] : ['']) previews.set(key, [...(previews.get(key) ?? []), said].slice(-2));
+      return screen.draw();
+    }
     if (event === 'agents') state.agents = data;
-    else if (event === 'approvals') state.approvals = data;
+    else if (event === 'teams') {
+      state.teams = data;
+      // a team that's gone: back to the whole office
+      if (view && !data.some((t) => t.name === view)) void setView(null);
+      screen.reband();
+    } else if (event === 'approvals') state.approvals = data;
     else if (event === 'pitch') state.pitch = data;
     else if (event === 'shipped') state.shipped = data;
     else if (event === 'pace') state.pace = data;
@@ -220,20 +323,26 @@ export async function startConsole(office) {
     sync();
   });
 
-  console.log(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
-  console.log(peopleLines(first, engines));
   screen.start();
+  // clicks on the tiles come to the console (shift+drag still selects text in most terminals)
+  mouse(true);
+  print(`${c.bold('Letting Go Is Hard')} ${c.dim(`${office.version} · @name to talk to someone · F2 people · F3 skills · /help · Ctrl+D to leave`)}`);
+  print(peopleLines(first, engines));
   redraw();
 
   // the panels and their keys go before readline's: while one is open, readline doesn't hear a thing
-  const input = process.stdin;
   const theirs = input.listeners('keypress');
   input.removeAllListeners('keypress');
   input.on('keypress', (str, key) => {
+    mouseBack();
     try {
       if (screen.panel) return screen.panel.key(str, key ?? {});
       if (key?.name === 'f2') return openPeople();
       if (key?.name === 'f3') return openSkills();
+      if (key?.name === 'f4') return void step(key.shift ? -1 : 1);
+      if (key?.name === 'f5') return openNewTeam();
+      // alt+1..9: that tile
+      if (key?.meta && /^[1-9]$/.test(key.name ?? str ?? '')) return void pick(Number(key.name ?? str) - 1);
       if (key?.ctrl && key.name === 'o') return showMore();
     } catch (e) {
       return print(e instanceof Said ? c.red(e.message) : c.red(String(e?.stack ?? e)));
@@ -246,13 +355,78 @@ export async function startConsole(office) {
     keyed.clear();
     redraw();
   });
-  process.on('exit', () => screen.end());
+  process.on('exit', () => {
+    mouse(false);
+    screen.end();
+  });
 
   office.onClose(() => {
     if (screen.panel) screen.close();
     print(c.red('The office closed.'));
     screen.end();
     process.exit(0);
+  });
+
+  function openNewTeam(name) {
+    void loadEngines().then(() => screen.refresh());
+    open(newTeamPanel(ui, name));
+  }
+
+  /** The last lines of everyone in a terminal (a team, or the whole office), oldest first, as the stream has them. */
+  async function recent(key, n = 40) {
+    const people = state.agents.filter((a) => !key || a.team === key);
+    const logs = await Promise.all(people.map((a) => office.call('log', { agent: a.id, lines: n }).catch(() => null)));
+    return logs
+      .filter(Boolean)
+      .flatMap((l) => l.term.map((entry) => ({ agent: l.agent, name: l.name, entry })))
+      .sort((x, y) => x.entry.n - y.entry.n)
+      .slice(-n);
+  }
+
+  /**
+   * Show another terminal: the whole office (null) or a team's. Its recent lines
+   * come back on a clean screen, the stream shows only its people from then on,
+   * and plain text goes to the team (the office's: to whoever you last talked to).
+   */
+  async function setView(key) {
+    if (screen.panel) ui.close();
+    if (key !== view) {
+      if (key) {
+        if (target && !state.teams.some((x) => x.name === target)) person = target;
+        target = key;
+      } else target = person;
+      view = key;
+      only = key ? [key] : [];
+    }
+    await watchAgain();
+    screen.wipe();
+    keyed.clear();
+    screen.draw();
+    const t = key && state.teams.find((x) => x.name === key);
+    print(c.dim(t ? `── ${t.name}: ${t.manager} leads ${t.workers.join(', ')}. What you type goes to the team. ──` : '── The whole office. @name to talk to someone. ──'));
+    latest.replay(await recent(key));
+    redraw();
+  }
+  /** The next terminal along (or the one before): the office, then each team. */
+  const step = (d) => {
+    const keys_ = [null, ...state.teams.map((x) => x.name)];
+    return setView(keys_[(keys_.indexOf(view) + d + keys_.length) % keys_.length]);
+  };
+  /** The tile at a place (alt+1 is the first). */
+  const pick = (i) => {
+    const all = [null, ...state.teams.map((x) => x.name), 'new'];
+    if (i >= all.length) return;
+    return all[i] === 'new' ? openNewTeam() : setView(all[i]);
+  };
+  /** The tiles say what each terminal said last, from the start. */
+  void recent(null, 60).then((list) => {
+    for (const d of list) {
+      const said = previewOf(d);
+      if (!said) continue;
+      const team = state.agents.find((a) => a.id === d.agent)?.team ?? null;
+      for (const key of team ? ['', team] : ['']) previews.set(key, [...(previews.get(key) ?? []), said].slice(-2));
+    }
+    screen.draw();
   });
 
   /** The last thing cut short (someone's, if named), whole. */
@@ -300,6 +474,13 @@ export async function startConsole(office) {
           return screen.draw();
         case 'more':
           return showMore(rest[0]);
+        case 'view': {
+          const key = (rest.join(' ') || 'office').replace(/^@/, '').toLowerCase();
+          if (['office', 'all', 'everyone'].includes(key)) return setView(null);
+          const t = state.teams.find((x) => x.name.toLowerCase() === key) ?? state.teams.find((x) => x.name.toLowerCase().startsWith(key));
+          if (!t) throw new Said(`No team called “${rest.join(' ')}”${state.teams.length ? ` (there’s ${state.teams.map((x) => x.name).join(', ')})` : ': F5 makes one'}.`);
+          return setView(t.name);
+        }
         case 'people':
           return openPeople();
         case 'skills':
@@ -343,6 +524,8 @@ export async function startConsole(office) {
         }
         default: {
           if (!LGIH.includes(cmd)) throw new Said(`No command /${cmd}: /help says what there is.`);
+          // a new team with nothing said about it: the panel asks
+          if (cmd === 'team' && ['new', 'create'].includes(rest[0]) && !rest.some((r) => r.startsWith('--'))) return openNewTeam(rest.slice(1).join(' '));
           const { words: w, flags } = parse(rest);
           return run(office, cmd, w, flags, print);
         }
@@ -390,6 +573,7 @@ export async function startConsole(office) {
     rl.close();
   });
   await new Promise((resolve) => rl.on('close', resolve));
+  mouse(false);
   screen.end();
   // the way a harness says it when you leave: how to pick each conversation up yourself
   const resumes = await office.call('resume', {}).catch(() => []);
@@ -406,6 +590,42 @@ export async function startConsole(office) {
  */
 const projectHere = (st) => folderHere(st.projectsRoot);
 
+
+/** A terminal line as a tile shows it: one short line, or '' for nothing worth it. */
+function previewOf({ name, entry: e }) {
+  const one = (s) => String(s ?? '').replace(/^\(This is about the project at [^)]*\)\s*/, '').replace(/\s+/g, ' ').trim();
+  switch (e.k) {
+    case 'text':
+      return `${who(name)} ${one(e.text)}`;
+    case 'tool':
+      return `${who(name)} ${c.green('●')} ${e.name}${e.arg ? c.dim(` ${one(e.arg)}`) : ''}`;
+    case 'user':
+      return e.from ? `${who(e.from)}${c.dim('→')}${who(name)} ${one(e.text)}` : `${c.dim('you→')}${who(name)} ${one(e.text)}`;
+    case 'out':
+      return e.error ? `${who(name)} ${c.red(`⎿ ${one(e.text)}`)}` : '';
+    case 'note':
+      return WORTH.test(e.text) ? `${who(name)} ${c.dim(one(e.text))}` : '';
+    default:
+      return '';
+  }
+}
+
+/** The tiles: the whole office, each team, and the one that makes a new team. */
+function tilesOf(st, previews) {
+  const status = (people) => {
+    const busy = people.filter((a) => BUSY.has(a.activity)).length;
+    const needs = people.some((a) => a.needsYou);
+    return {
+      needs,
+      status: needs ? c.yellow('▲ needs you') : busy ? c.green(`● ${busy} working`) : people.length ? c.dim(`${people.length} free`) : c.dim('nobody yet'),
+    };
+  };
+  return [
+    { key: null, title: 'Office', lines: previews.get('') ?? [], ...status(st.agents) },
+    ...st.teams.map((t) => ({ key: t.name, title: t.name, lines: previews.get(t.name) ?? [], ...status(st.agents.filter((a) => a.team === t.name)) })),
+    { key: 'new' },
+  ];
+}
 
 /** Who works here, a line each: the console's opening. */
 function peopleLines(s, engines) {

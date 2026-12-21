@@ -474,6 +474,18 @@ climbing. Two small panels open above those, worked with the keyboard:
 - **F3 (or `/skills dana`)**: the skills installed for their engine; type to filter, space picks,
   Enter saves. Nothing picked: they use any skill that fits.
 
+**Teams, a click apart.** Across the top, a tile for the whole office, one for each team and a
+last one that says *+ new team*. Each tile shows the last couple of things that terminal said and
+how it's doing (how many are working, ▲ when something waits for you). Click a tile (or F4 /
+shift+F4, alt+1..9, `/view backend`) and the console switches to that team's terminal: its recent
+lines come back, only its people stream past, and what you type goes to the team (its lead decides
+what happens). Click *+ new team* (or F5, or `/team new`) for a small panel: a name (one is
+suggested), how many people, the engine and model for new hires, and whether free people who
+aren't on a team go first. Enter hires whoever is missing, makes the team and switches to it.
+With the console asking for clicks, shift+drag selects text in most terminals; the wheel gives
+the mouse back to the terminal for scrolling until you press a key. `LGIH_NO_MOUSE=1` leaves the
+mouse alone.
+
 ```
 @dana fix the login bug          to Dana (a team's name: the whole team; @all: everyone)
 and add a test for it            plain text goes on to whoever you last talked to
@@ -551,7 +563,7 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `electron/remote.mjs`: where the terminal reaches the office (a local port behind a password); `src/remote.ts` carries out its requests in the office.
 - `electron/terminal.mjs`: puts lgih on the PATH (with how to start the app) and adds its MCP server to your own agents.
 - `electron/login.mjs`: starting the office hidden when you log in.
-- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console (with its status bar and panels), watching, waiting, starting the office, the MCP server and setup.
+- `bin/lgih.mjs`: the `lgih` command; `bin/lib/` has the console (with its status bar, panels and the teams' tiles, `tiles.mjs`), watching, waiting, starting the office, the MCP server and setup.
 - `plugin/letting-go/`: the Claude Code plugin (listed in `.claude-plugin/marketplace.json`).
 - `scripts/terminal-check.mjs`: runs lgih and its MCP server against a stand-in office (`node scripts/terminal-check.mjs`).
 - `electron/skills.mjs`: lists an engine's installed skills and limits an agent to the picked ones.

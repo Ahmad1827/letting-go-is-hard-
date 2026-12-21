@@ -236,3 +236,123 @@ export function skillsPanel(ui, agent) {
     },
   };
 }
+
+/** Names a new team gets when it isn't given one: the first not taken. */
+const TEAM_NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima'];
+
+/**
+ * A new team in a few keys: its name (type it), how many people (a lead and
+ * the rest), the engine and model new hires get, and whether free people who
+ * aren't on a team go first. Enter makes it: hires whoever is needed, makes the
+ * team, and the console switches to its terminal (`ui.view(name)`).
+ * `ui` is the console: {office, agents(), teams(), engines, print, close, refresh, view(name)}.
+ */
+export function newTeamPanel(ui, given = '') {
+  const taken = new Set(ui.teams().map((t) => t.name.toLowerCase()));
+  let name = given || TEAM_NAMES.find((n) => !taken.has(n.toLowerCase())) || `Team ${ui.teams().length + 1}`;
+  /** Typed over the suggestion: the first key replaces it (a name given with /team new is kept). */
+  let typed = !!given;
+  let size = 3;
+  let engineAt = Math.max(0, ui.engines.findIndex((e) => e.default));
+  let model = '';
+  let freeFirst = true;
+  let field = 0;
+  let flash = '';
+  let making = false;
+
+  const FIELDS = ['name', 'size', 'engine', 'model', 'who', 'make'];
+  const engine = () => ui.engines[engineAt];
+  const modelName = (e, m) => (!m ? 'its default model' : e?.labels?.[m] || m);
+  /** Free people who aren't on a team, and aren't waiting on you. */
+  const free = () => ui.agents().filter((a) => !a.team && !BUSY.has(a.activity) && !a.needsYou);
+
+  async function make() {
+    if (making) return;
+    const title = name.trim();
+    if (!title) {
+      flash = c.red('Give it a name.');
+      return ui.refresh();
+    }
+    if (taken.has(title.toLowerCase())) {
+      flash = c.red(`There’s already a team called ${title}.`);
+      return ui.refresh();
+    }
+    making = true;
+    const people = freeFirst ? free().slice(0, size).map((a) => a.name) : [];
+    const reused = people.length;
+    try {
+      while (people.length < size) {
+        flash = c.dim(`Hiring ${people.length - reused + 1} of ${size - reused}…`);
+        ui.refresh();
+        const r = await ui.office.call('hire', { engine: engine()?.id, model: model || undefined });
+        people.push(r.name);
+      }
+    } catch (e) {
+      // the floor is full: a team of whoever there is, if that's at least a lead and one more
+      if (people.length < 2) {
+        making = false;
+        flash = c.red(e.message);
+        return ui.refresh();
+      }
+      ui.print(c.yellow(`${e.message} The team is the ${people.length} there are.`));
+    }
+    try {
+      const r = await ui.office.call('team.create', { name: title, manager: people[0], workers: people.slice(1) });
+      ui.close();
+      ui.print(`${c.green('✓')} ${c.bold(r.team)}: ${who(r.manager)} leads ${r.workers.map(who).join(', ')}${reused ? c.dim(` (${reused} who ${reused === 1 ? 'was' : 'were'} free, the rest new)`) : ''}.`);
+      ui.view(r.team);
+    } catch (e) {
+      making = false;
+      flash = c.red(e.message);
+      ui.refresh();
+    }
+  }
+
+  return {
+    height: () => FIELDS.length + 2,
+    lines(w) {
+      const e = engine();
+      const n = free().length;
+      const mark = (i) => (i === field ? c.cyan('›') : ' ');
+      const choice = (i, s) => (i === field ? c.bold(`‹ ${s} ›`) : s);
+      const out = [title('New team', 'a lead and the rest work on it together; you talk to the whole team')];
+      out.push(`${mark(0)} ${pad(c.dim('Name'), 10)} ${field === 0 ? `${c.bold(name)}${c.cyan('▏')}` : c.bold(name)}`);
+      out.push(`${mark(1)} ${pad(c.dim('People'), 10)} ${choice(1, String(size))} ${c.dim(`a lead and ${size - 1} more`)}`);
+      out.push(`${mark(2)} ${pad(c.dim('Engine'), 10)} ${choice(2, e?.name ?? 'Claude Code')} ${c.dim('for new hires')}`);
+      out.push(`${mark(3)} ${pad(c.dim('Model'), 10)} ${choice(3, modelName(e, model))}`);
+      out.push(`${mark(4)} ${pad(c.dim('Who'), 10)} ${choice(4, freeFirst ? `free people first (${n} free), then new hires` : 'all new hires')}`);
+      out.push(`${mark(5)} ${field === 5 ? c.bold(c.green('[ Make the team ]')) : c.green('[ Make the team ]')}`);
+      out.push(flash || keys(['↑↓', 'field'], ['←→', 'change'], ['type', 'name'], ['enter', 'make it'], ['esc', 'cancel']));
+      return out.map((l) => fit(l, w));
+    },
+    key(str, key = {}) {
+      const k = key.name;
+      flash = '';
+      if (k === 'escape' || (key.ctrl && k === 'c') || k === 'f5') return ui.close();
+      if (making) return;
+      if (k === 'return') return void make();
+      if (k === 'up' || (k === 'tab' && key.shift)) field = (field - 1 + FIELDS.length) % FIELDS.length;
+      else if (k === 'down' || k === 'tab') field = (field + 1) % FIELDS.length;
+      else if (FIELDS[field] === 'name') {
+        if (k === 'backspace') {
+          name = typed ? name.slice(0, -1) : '';
+          typed = true;
+        } else if (str && str.length === 1 && !key.ctrl && !key.meta && str >= ' ') {
+          name = typed ? name + str : str;
+          typed = true;
+        }
+      } else if (k === 'left' || k === 'right') {
+        const step = k === 'left' ? -1 : 1;
+        if (FIELDS[field] === 'size') size = Math.min(8, Math.max(2, size + step));
+        else if (FIELDS[field] === 'engine' && ui.engines.length) {
+          engineAt = (engineAt + step + ui.engines.length) % ui.engines.length;
+          model = '';
+        } else if (FIELDS[field] === 'model') {
+          const options = ['', ...(engine()?.models ?? [])];
+          model = options[(Math.max(0, options.indexOf(model)) + step + options.length) % options.length];
+        } else if (FIELDS[field] === 'who') freeFirst = !freeFirst;
+      }
+      ui.refresh();
+    },
+  };
+}
