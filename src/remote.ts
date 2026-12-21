@@ -5,9 +5,9 @@
 import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
-import { knobsFor, paceOf, PLANS, STYLES, type PacerMode, type Plan, type Style } from './agents/pace';
-import { engineIn } from './agents/crew';
-import { engineLine, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import type { PacerMode } from './agents/pace';
+import { QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import { actOn, pageOf, Said as DeskSaid, setOn } from './settingsdesk';
 import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
 import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
@@ -171,92 +171,15 @@ async function resumeOf(a: AgentView): Promise<Resume> {
 
 // ---------------------------------------------------------------- settings, from the terminal
 
-/** A setting the terminal's panel shows as a row and steps through with ←→. */
-type Row = { key: string; label: string; value: string | boolean; options: [string | boolean, string][]; hint?: string };
-
-const ON_OFF = (on: string, off: string): [boolean, string][] => [[false, off], [true, on]];
-const planEngine = (s: Settings, runner: string) => s.engines.some((e) => e.runner === runner && (e.auth ?? 'plan') === 'plan' && !e.ownLogin);
-
-/**
- * The settings the terminal can change, each with its choices: the ones that
- * matter day to day (the app's Settings window has the rest). The office says
- * what the rows are, so the terminal only shows them.
- */
-function settingsView(s: Settings) {
-  const def = engineIn(s, s.defaultEngine);
-  const rows: Row[] = [
-    { key: 'defaultEngine', label: 'New hires work in', value: def.id, options: s.engines.map((e) => [e.id, e.name]) },
-    { key: 'defaultModel', label: 'New hires use', value: s.defaultModel ?? '', options: def.models.map((m) => [m.id, m.label]) },
-    {
-      key: 'approvals',
-      label: 'Approvals',
-      value: s.approvals,
-      options: [['auto', 'auto mode: only risky things ask'], ['ask', 'ask me before anything changes files'], ['full', 'full access: nothing is asked']],
-      hint: s.approvals === 'full' ? 'Full access: agents can do anything on this PC, deleting files included.' : undefined,
-    },
-    { key: 'pitches', label: 'Before they start', value: s.pitches === true, options: ON_OFF('it waits for my OK (pitches)', 'they start straight away') },
-    { key: 'plan', label: 'Your Claude plan', value: s.plan, options: (Object.keys(PLANS) as Plan[]).map((p) => [p, PLANS[p].label]), hint: PLANS[s.plan]?.hint },
-    {
-      key: 'pace',
-      label: 'Pace',
-      value: s.pace,
-      options: [...(Object.keys(STYLES) as Style[]).map((st): [string, string] => [st, STYLES[st].label]), ...(s.pace === 'custom' ? [['custom', 'custom (set in the app)'] as [string, string]] : [])],
-      hint: s.pace in STYLES ? STYLES[s.pace as Style].hint : 'Your own mix, set in the app’s Settings → Pace & usage.',
-    },
-    { key: 'leanAll', label: 'Everyone works lean', value: !!s.leanAll, options: ON_OFF('on: only what they need, short messages', 'off') },
-    { key: 'keepWarm', label: 'Keep idle caches warm', value: !!s.keepWarm?.on, options: ON_OFF(`on (${s.keepWarm?.minutes ?? 55} min, up to ${s.keepWarm?.hours ?? 12} h)`, 'off') },
-    {
-      key: 'onClose',
-      label: 'Closing the window',
-      value: s.onClose,
-      options: [['ask', 'ask me'], ['finish', 'let them finish'], ['stop', 'stop them and close'], ['hide', 'keep running in the background']],
-    },
-  ];
-  return {
-    engines: s.engines.map((e) => ({ id: e.id, line: engineLine(e), runner: e.runner ?? null, default: e.id === def.id })),
-    quick: (Object.keys(QUICK) as QuickRunner[]).map((runner) => ({ runner, label: QUICK[runner], has: planEngine(s, runner) })),
-    rows,
-  };
-}
-
-/** One setting changed as the app's Settings window would change it; the rest stay. */
-function changed(s: Settings, key: string, value: unknown): Settings {
-  const row = settingsView(s).rows.find((r) => r.key === key);
-  if (!row) throw new Refused(`No setting called “${key}” here (the app’s Settings window has the rest).`);
-  if (!row.options.some(([v]) => v === value)) throw new Refused(`“${String(value)}” isn’t one of: ${row.options.map(([, l]) => l).join(', ')}.`);
-  const next = structuredClone(s);
-  switch (key) {
-    case 'defaultEngine':
-      next.defaultEngine = String(value);
-      next.defaultModel = '';
-      break;
-    case 'plan':
-      next.plan = value as Plan;
-      // picking another plan resizes the style's knobs for it
-      if (next.pace !== 'custom') Object.assign(next, knobsFor(next.plan, next.pace as Style));
-      break;
-    case 'pace':
-      if (value === 'custom') break;
-      Object.assign(next, knobsFor(next.plan, value as Style), { pace: value });
-      break;
-    case 'leanAll':
-      next.leanAll = !!value;
-      next.pace = paceOf(next);
-      break;
-    case 'keepWarm':
-      next.keepWarm = { ...(next.keepWarm ?? { minutes: 55, hours: 12 }), on: !!value };
-      break;
-    default:
-      (next as unknown as Record<string, unknown>)[key] = value;
+/** The office's next settings, once it has saved them. */
+const nextSettings = (ms: number) => next('settings', (s: Settings) => s, ms);
+/** Said by the settings pages: said by the office. */
+async function desk<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    throw e instanceof DeskSaid ? new Refused(e.message) : e;
   }
-  return next;
-}
-
-/** Save, and answer with the settings once the office has them (the app may adjust what's saved). */
-async function saved(wanted: Settings) {
-  const got = next('settings', (s: Settings) => s, 5000);
-  bus.emit('settings:save', wanted);
-  return settingsView((await got) ?? wanted);
 }
 
 // ---------------------------------------------------------------- what the terminal can ask
@@ -449,32 +372,41 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     }));
   },
 
-  /** The settings the terminal's panel shows (F6). */
-  settings() {
+  /** A page of the settings, as the terminal's panel shows it (F6): 'main', or 'engine:<id>'. */
+  settings(p) {
     if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
-    return settingsView(settings);
+    return desk(() => pageOf(settings!, String(p.page ?? 'main')));
   },
+  /** One setting changed; answers with the page as it is now. */
   'settings.set'(p) {
     if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
-    return saved(changed(settings, String(p.key ?? ''), p.value));
+    const page = String(p.page ?? 'main');
+    return desk(async () => pageOf(await setOn(settings!, page, String(p.key ?? ''), p.value, nextSettings), page));
+  },
+  /** Something done on a page (add an engine, sign in, test, load models, remove…); answers with what happened and the page to show. */
+  'settings.act'(p) {
+    if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
+    const page = String(p.page ?? 'main');
+    return desk(async () => {
+      const r = await actOn(settings!, page, String(p.key ?? ''), p.value, nextSettings);
+      return { ok: r.ok, text: r.text, signIn: r.signIn ?? null, view: await pageOf(r.settings ?? settings!, r.page ?? page) };
+    });
   },
   /** GPT (Codex) or Gemini (Antigravity) on the plan signed in on this computer, with every model it offers: as the app's + buttons. */
   async 'engines.add'(p) {
     if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
     const runner = String(p.runner ?? '') as QuickRunner;
     if (!(runner in QUICK)) throw new Refused(`Say which: ${Object.keys(QUICK).join(' or ')}.`);
-    const got = next('settings', (s: Settings) => s, 5000);
     const r = await quickAdd(settings, runner);
     if (!r.ok) return { ok: false, why: r.why, text: r.text };
-    const s = (await got) ?? settings;
-    return { ok: true, added: r.added, engine: r.engine.name, models: r.engine.models.filter((m) => m.id).map((m) => m.label), view: settingsView(s) };
+    return { ok: true, added: r.added, engine: r.engine.name, models: r.engine.models.filter((m) => m.id).map((m) => m.label) };
   },
   /** Its own sign-in (a browser page opens on this computer); then add it again. */
   async 'engines.signin'(p) {
     if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
     const runner = String(p.runner ?? '') as QuickRunner;
     if (!(runner in QUICK)) throw new Refused(`Say which: ${Object.keys(QUICK).join(' or ')}.`);
-    return { ok: await quickSignIn(settings.engines, runner) };
+    return quickSignIn(settings.engines, runner);
   },
 
   /** The skills someone could use (what's installed on their engine), and the ones picked for them. */
