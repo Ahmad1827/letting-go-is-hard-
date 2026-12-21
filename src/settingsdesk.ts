@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, engineIn } from './agents/crew';
 import { knobsFor, paceOf, PLANS, STYLES, type Plan, type Style } from './agents/pace';
 import type { EngineConfig, ModelPrice, ProviderConfig, Settings } from './agents/types';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './ui/pixels';
-import { accountsOf, applyTiers, engineLine, HARNESSES, QUICK, quickAdd, type Listed, type QuickRunner } from './ui/quickadd';
+import { accountsOf, applyTiers, cancelSignIn, engineLine, HARNESSES, QUICK, quickAdd, type Account, type Listed, type QuickRunner } from './ui/quickadd';
 
 /** Something the terminal can't do, said the way it shows it. */
 export class Said extends Error {}
@@ -47,7 +47,7 @@ type Bridge = {
     models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
     setKey(id: string, key: string): Promise<KeyInfo>;
     keyInfo(ids: string[]): Promise<Record<string, KeyInfo>>;
-    signIn(e: EngineConfig): Promise<{ ok: boolean; error?: string }>;
+    signIn(e: EngineConfig, opts?: { device?: boolean }): Promise<{ ok: boolean; error?: string }>;
   };
   terminal?: {
     status(): Promise<{ cli: CliStatus; tools: Record<string, boolean | null> }>;
@@ -84,11 +84,11 @@ function termStatus(fresh = false): Promise<TermStatus | null> | TermStatus | nu
  * mean asking it): read again after 20 seconds, and right after signing in or
  * adding one.
  */
-let emails: { at: number; key: string; byId: Record<string, string | null> } | null = null;
+let emails: { at: number; key: string; byId: Record<string, Account> } | null = null;
 async function emailsOf(s: Settings, fresh = false) {
   const key = JSON.stringify(s.engines.map((e) => [e.id, e.auth, e.ownLogin, e.env, e.command]));
   if (fresh || !emails || emails.key !== key || Date.now() - emails.at > 20_000) emails = { at: Date.now(), key, byId: await accountsOf(s.engines) };
-  return emails.byId;
+  return emails!.byId;
 }
 const forgetEmails = () => (emails = null);
 /** Each engine's listed models, once loaded here. */
@@ -235,7 +235,12 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
   const info = keyed(e) ? (await office()?.engines?.keyInfo([e.id]).catch(() => ({}) as Record<string, KeyInfo>))?.[e.id] : undefined;
   const email = (await emailsOf(s))[e.id];
   const rows: Row[] = [{ kind: 'line', label: engineLine(e, email), tone: 'dim' }];
-  if (onPlan(e)) rows.push(email ? { kind: 'line', label: `Signed in as ${email}`, tone: 'ok' } : { kind: 'line', label: 'Not signed in yet (or its email can’t be read): Sign in below.', tone: 'warn' });
+  if (onPlan(e))
+    rows.push(
+      typeof email === 'string' ? { kind: 'line', label: `Signed in as ${email}`, tone: 'ok' }
+        : email === true ? { kind: 'line', label: 'Signed in (its email can’t be read)', tone: 'ok' }
+          : { kind: 'line', label: 'Not signed in yet: Sign in below.', tone: 'warn' },
+    );
   if (harness) rows.push({ kind: 'line', label: harness.hint, tone: 'dim' });
   if (preset) rows.push({ kind: 'line', label: preset.hint, tone: 'dim' });
   rows.push({ kind: 'text', key: 'name', label: 'Name', value: e.name });
@@ -246,6 +251,8 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
     rows.push({ kind: 'choice', key: 'ownLogin', label: 'Login', value: !!e.ownLogin, options: [[false, here], [true, 'its own login: another account']], hint: e.ownLogin ? 'Kept by the app for this engine only: sign in with the other account. Paced on its own.' : undefined });
   }
   if (onPlan(e)) rows.push({ kind: 'action', key: 'signin', label: e.ownLogin ? 'Sign in (with the other account)' : 'Sign in', confirm: `Enter again opens the ${harness?.name ?? 'Claude'} sign-in page in your browser${e.ownLogin ? ': sign in there with the other account' : ''}.`, hint: harness?.signIn ?? 'Claude Code’s own login: your browser opens a Claude page.' });
+  if (onPlan(e) && e.runner === 'codex')
+    rows.push({ kind: 'action', key: 'signin.device', label: 'Sign in with a code instead', confirm: 'Enter again: Codex shows a page and a code here; open the page in any browser, on any computer, and type the code.', hint: 'When the browser sign-in doesn’t come back (another computer, WSL, a browser that’s somewhere else).' });
   if (!e.runner && !e.provider) {
     rows.push({ kind: 'text', key: 'env', label: 'Environment', value: envLine(e.env), placeholder: 'KEY=value; KEY2=value', hint: 'Separate with ;. CLAUDE_CONFIG_DIR=<folder> runs it on that Claude Code folder’s login.' });
     rows.push({ kind: 'text', key: 'models', label: 'Models', value: modelsLine(e.models), placeholder: 'model-id | Label; …', hint: 'Separate with ;. A “| Label” with no id is its own default.' });
@@ -392,6 +399,7 @@ export interface Acted { ok: boolean; text: string; page?: string; settings?: Se
 /** Something done on a page: add an engine, sign in, test, load models, remove, install lgih… */
 export async function actOn(s: Settings, page: string, key: string, value: unknown, wait: (ms: number) => Promise<Settings | undefined>): Promise<Acted> {
   const b = office();
+  if (page === 'main' && key === 'signin.cancel') return { ok: await cancelSignIn(), text: 'Signing in is cancelled.' };
   if (page === 'main') {
     if (key.startsWith('quick:')) {
       const runner = key.slice(6) as QuickRunner;
@@ -418,16 +426,17 @@ export async function actOn(s: Settings, page: string, key: string, value: unkno
     throw new Said(`Nothing called “${key}” to do here.`);
   }
 
+  if (key === 'signin.cancel') return { ok: await cancelSignIn(), text: 'Signing in is cancelled.' };
   const id = page.slice(7);
   const e = s.engines.find((x) => x.id === id);
   if (!e) throw new Said('That engine isn’t there any more.');
-  if (key === 'signin') {
+  if (key === 'signin' || key === 'signin.device') {
     if (!b?.engines) return { ok: false, text: 'Only with the desktop app running.' };
-    const r = await b.engines.signIn(e);
+    const r = await b.engines.signIn(e, { device: key === 'signin.device' });
     forgetEmails();
-    if (!r.ok) return { ok: false, text: `Signing in didn’t finish${r.error ? `: ${r.error}` : ''}. Try again.` };
+    if (!r.ok) return { ok: false, text: r.error === 'cancelled' ? 'Signing in is cancelled.' : `Signing in didn’t finish${r.error ? `: ${r.error}` : ''}. Try again${e.runner === 'codex' && key === 'signin' ? ', or Sign in with a code instead' : ''}.` };
     const email = (await emailsOf(s, true))[e.id];
-    return { ok: true, text: `✓ Signed in${email ? ` as ${email}` : ''}. Test it to be sure${e.runner ? ', then load its models' : ''}.` };
+    return { ok: true, text: `✓ Signed in${typeof email === 'string' ? ` as ${email}` : ''}. Test it to be sure${e.runner ? ', then load its models' : ''}.` };
   }
   if (key === 'test') {
     const r = await b?.settings?.testEngine(e);
