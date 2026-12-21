@@ -252,7 +252,7 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
   }
   if (onPlan(e)) rows.push({ kind: 'action', key: 'signin', label: e.ownLogin ? 'Sign in (with the other account)' : 'Sign in', confirm: `Enter again opens the ${harness?.name ?? 'Claude'} sign-in page in your browser${e.ownLogin ? ': sign in there with the other account' : ''}.`, hint: harness?.signIn ?? 'Claude Code’s own login: your browser opens a Claude page.' });
   if (onPlan(e) && e.runner === 'codex')
-    rows.push({ kind: 'action', key: 'signin.device', label: 'Sign in with a code instead', confirm: 'Enter again: Codex shows a page and a code here; open the page in any browser, on any computer, and type the code.', hint: 'When the browser sign-in doesn’t come back (another computer, WSL, a browser that’s somewhere else).' });
+    rows.push({ kind: 'action', key: 'signin.device', label: 'Sign in with a code instead', confirm: 'Enter again: Codex shows a page and a code here; open the page in any browser, on any computer, and type the code.', hint: 'When the browser sign-in doesn’t come back (another computer, WSL, a browser that’s somewhere else). If the page doesn’t ask for the code: turn on device code authorization in ChatGPT’s security settings (an admin does it for a workspace), then open the page again.' });
   if (!e.runner && !e.provider) {
     rows.push({ kind: 'text', key: 'env', label: 'Environment', value: envLine(e.env), placeholder: 'KEY=value; KEY2=value', hint: 'Separate with ;. CLAUDE_CONFIG_DIR=<folder> runs it on that Claude Code folder’s login.' });
     rows.push({ kind: 'text', key: 'models', label: 'Models', value: modelsLine(e.models), placeholder: 'model-id | Label; …', hint: 'Separate with ;. A “| Label” with no id is its own default.' });
