@@ -152,9 +152,12 @@ export async function askAntigravity(eng, launch, key) {
 }
 
 /** Sign agy in to a Google account (the one on this computer, or the engine's own): its own login opens the browser. */
-export async function signInAntigravity(eng, launch) {
+export async function signInAntigravity(eng, launch, hooks = {}) {
   const dir = geminiDir(eng);
   const p = spawn(launch.file, [...launch.pre, 'acp', ...(dir ? ['--gemini-dir', dir] : [])], { cwd: launch.cwd, env: launch.env, windowsHide: true });
+  hooks.onProc?.(p);
+  // what it says while signing in (the page to open) goes to whoever asked
+  if (hooks.lines) p.stderr?.on('data', hooks.lines());
   const conn = rpc(p, { jsonrpc: true, onRequest: () => ({}), onNotify: () => {} });
   try {
     await conn.call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);

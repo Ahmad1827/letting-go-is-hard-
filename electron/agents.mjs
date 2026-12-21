@@ -304,6 +304,9 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
    */
   let warnedAt = 0;
   let signingIn = false;
+  /** The sign-in waiting for the browser, to cancel it. */
+  let signingProc = null;
+  let cancelled = false;
   async function signedOut(eng) {
     if (signingIn || Date.now() - warnedAt < 60_000) return;
     warnedAt = Date.now();
@@ -337,24 +340,47 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
   /**
    * Run the harness's own login for the engine's account (`claude auth login`,
    * `codex login`…) and wait for the owner to approve it in the browser:
-   * { ok, error }. One at a time.
+   * { ok, error }. One at a time. What it prints (the page to open, a code to
+   * type) goes to `onLine` as it comes, since its browser may not open, or open
+   * somewhere else. `device`: Codex's sign-in with a code, which works from any
+   * browser on any computer (no page coming back to this one). cancelSignIn()
+   * stops one that's waiting.
    */
-  async function login(eng) {
-    if (signingIn) return { ok: false, error: 'Another sign-in is still waiting for the browser.' };
+  async function login(eng, { device = false, onLine = () => {} } = {}) {
+    if (signingIn) return { ok: false, error: 'Another sign-in is still waiting: cancel it first.' };
     signingIn = true;
+    cancelled = false;
     const launch = launchOf(eng);
+    // eslint-disable-next-line no-control-regex
+    const clean = (t) => String(t).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]/g, '');
+    /** Lines as they're printed, each once, blank ones left out. */
+    const lines = () => {
+      let carry = '';
+      return (d) => {
+        const parts = (carry + clean(d)).split(/\r?\n|\r/);
+        carry = parts.pop() ?? '';
+        for (const l of parts) if (l.trim()) onLine(l.trim());
+      };
+    };
+    const hooks = { onLine, onProc: (p) => (signingProc = p), lines };
     // Antigravity and Gemini CLI sign in through their own protocol; Codex with `codex login`, Claude Code with `claude auth login`
-    const { ok, error } = eng.runner === 'antigravity' ? await signInAntigravity(eng, launch) : eng.runner === 'gemini' ? await signInGemini(eng, launch) : await new Promise((done) => {
+    const got = eng.runner === 'antigravity' ? await signInAntigravity(eng, launch, hooks) : eng.runner === 'gemini' ? await signInGemini(eng, launch, hooks) : await new Promise((done) => {
       let out = '';
       let p;
+      const args = eng.runner === 'codex' ? ['login', ...(device ? ['--device-auth'] : [])] : ['auth', 'login'];
       try {
-        p = spawn(launch.file, [...launch.pre, ...(eng.runner === 'codex' ? ['login'] : ['auth', 'login'])], { cwd: launch.cwd, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        p = spawn(launch.file, [...launch.pre, ...args], { cwd: launch.cwd, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (e) {
         return done({ ok: false, error: e.message });
       }
+      signingProc = p;
       // nobody approves it in the browser: give up rather than leave it waiting forever
       const timer = setTimeout(() => p.kill(), 10 * 60_000);
-      const take = (d) => (out = (out + d).slice(-4000));
+      const say = lines();
+      const take = (d) => {
+        out = (out + d).slice(-4000);
+        say(d);
+      };
       p.stdout.on('data', take);
       p.stderr.on('data', take);
       p.on('error', (e) => {
@@ -363,11 +389,13 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
       });
       p.on('exit', (code) => {
         clearTimeout(timer);
-        // eslint-disable-next-line no-control-regex
-        const last = out.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;]*m/g, '').trim().split('\n').pop() ?? '';
-        done({ ok: code === 0, error: code === null ? 'it took too long' : last });
+        const last = clean(out).trim().split('\n').pop() ?? '';
+        done({ ok: code === 0, error: cancelled ? 'cancelled' : code === null ? 'it took too long' : last });
       });
     });
+    signingProc = null;
+    const ok = got.ok && !cancelled;
+    const error = cancelled ? 'cancelled' : got.error;
     signingIn = false;
     warnedAt = 0;
     if (ok) emit('*', { kind: 'signedIn', engine: eng.id });
@@ -745,7 +773,14 @@ export function setupAgents(ipcMain, getWindow, gateway, warm) {
     /** Their Claude Code is running (the keep-warm relay lets go of anyone whose isn't). */
     alive: (id) => procs.has(id),
     /** Sign the engine's harness in from Settings (the window, or the terminal's F6): { ok, error }, with no dialog. */
-    signIn: (eng) => login(eng),
+    signIn: (eng, opts) => login(eng, opts),
+    /** Stop a sign-in that's waiting for the browser. */
+    cancelSignIn() {
+      if (!signingProc) return false;
+      cancelled = true;
+      signingProc.kill();
+      return true;
+    },
     /** A call through the gateway was priced: it goes on that agent's run. */
     spentBy(agent, usd) {
       const e = procs.get(agent);

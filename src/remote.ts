@@ -6,7 +6,7 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
-import { accountsOf, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import { accountsOf, cancelSignIn, onSignInLine, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
 import { actOn, pageOf, Said as DeskSaid, setOn } from './settingsdesk';
 import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
@@ -362,8 +362,8 @@ const METHODS: Record<string, (p: Params) => unknown> = {
   async engines() {
     const who = await accountsOf(settings?.engines ?? []);
     return (settings?.engines ?? []).map((e) => ({
-      /** The email it's signed in with (null: not signed in, or on a key). */
-      account: who[e.id] ?? null,
+      /** The email it's signed in with ('signed in' when it can't be read; null: not signed in, or on a key). */
+      account: typeof who[e.id] === 'string' ? who[e.id] : who[e.id] === true ? 'signed in' : null,
       id: e.id,
       name: e.name,
       harness: harnessName(e),
@@ -409,7 +409,11 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     if (!settings) throw new Refused('The office hasn’t loaded its settings yet.');
     const runner = String(p.runner ?? '') as QuickRunner;
     if (!(runner in QUICK)) throw new Refused(`Say which: ${Object.keys(QUICK).join(' or ')}.`);
-    return quickSignIn(settings.engines, runner);
+    return quickSignIn(settings.engines, runner, !!p.device);
+  },
+  /** Stop a sign-in that's waiting for the browser. */
+  async 'signin.cancel'() {
+    return { cancelled: await cancelSignIn() };
   },
 
   /** The skills someone could use (what's installed on their engine), and the ones picked for them. */
@@ -463,6 +467,8 @@ if (remote) {
   });
 
   bus.on('term:entry', ({ id, name, entry }: { id: string; name: string; entry: TermEntry }) => remote.event('line', { agent: id, name, entry }));
+  // what a sign-in prints as it goes (the page to open, a code to type): the terminal shows it
+  onSignInLine((engine, line) => remote.event('signin', { engine, line }));
   // the office's state changes often (a running token count): only what a terminal shows goes out, and only when it changes
   let last = '';
   // the running token counts, for the terminal's live lines: at most about once a second, and only when they move

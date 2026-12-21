@@ -308,6 +308,12 @@ export async function startConsole(office) {
       for (const u of data) turns.set(u.agent, u.turn);
       return;
     }
+    // what a sign-in prints (the page to open, a code to type): to the settings panel, or into the stream
+    if (event === 'signin') {
+      if (screen.panel?.signinLine) screen.panel.signinLine(data);
+      else print(`${c.dim('sign-in:')} ${/https?:\/\//.test(data.line) ? c.cyan(data.line) : data.line}`);
+      return;
+    }
     if (event === 'line') {
       const said = previewOf(data);
       if (!said) return;

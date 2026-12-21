@@ -51,19 +51,21 @@ export const HARNESSES = {
  * An engine on one line: its name, whose plan or key (and the email it's
  * signed in with, when known: null is not signed in), how many models.
  */
-export function engineLine(eng: EngineConfig, email?: string | null) {
+export function engineLine(eng: EngineConfig, email?: Account) {
   const on = eng.provider ? (eng.provider.local ? 'this computer' : `${eng.provider.name}, an API key`)
     : eng.runner ? (eng.auth === 'key' ? 'an API key' : eng.runner === 'codex' ? 'your ChatGPT plan' : 'your Google account')
     : eng.env?.CLAUDE_CONFIG_DIR || eng.ownLogin ? 'another Claude account' : 'your Claude plan';
-  const who = email ? ` (${email})` : email === null && !keyedOrLocal(eng) ? ' (not signed in)' : '';
+  const who = typeof email === 'string' ? ` (${email})` : email === true ? ' (signed in)' : email === null && !keyedOrLocal(eng) ? ' (not signed in)' : '';
   const n = eng.models.filter((m) => m.id).length;
   return `${eng.name} · ${on}${who}${n ? ` · ${n} model${n === 1 ? '' : 's'}` : ''}`;
 }
 const keyedOrLocal = (e: EngineConfig) => !!e.provider || e.auth === 'key';
 
+/** The email an engine is signed in with; true: signed in, email unknown; null: not signed in. */
+export type Account = string | true | null;
 /** The email each engine is signed in with, by id, as the app reads it (electron/accounts.mjs); {} outside the app. */
-export async function accountsOf(engines: EngineConfig[]): Promise<Record<string, string | null>> {
-  const b = (window as { office?: { engines?: { accounts?(e: EngineConfig[]): Promise<Record<string, string | null>> } } }).office?.engines;
+export async function accountsOf(engines: EngineConfig[]): Promise<Record<string, Account>> {
+  const b = (window as { office?: { engines?: { accounts?(e: EngineConfig[]): Promise<Record<string, Account>> } } }).office?.engines;
   return (await b?.accounts?.(engines).catch(() => ({}))) ?? {};
 }
 
@@ -74,7 +76,7 @@ export const QUICK: Record<QuickRunner, string> = { codex: 'GPT (Codex)', antigr
 export interface Listed { id: string; label: string; context?: number; maxOut?: number; price?: ModelPrice }
 type Engines = {
   models(e: EngineConfig, key?: string): Promise<{ models?: Listed[]; error?: string }>;
-  signIn(e: EngineConfig): Promise<{ ok: boolean; error?: string }>;
+  signIn(e: EngineConfig, opts?: { device?: boolean }): Promise<{ ok: boolean; error?: string }>;
 };
 const bridge = () => (window as { office?: { engines?: Engines } }).office?.engines;
 
@@ -118,12 +120,28 @@ export async function quickAdd(live: Settings, runner: QuickRunner, engines: Eng
   return { ok: true, engine: eng, added: !had, listed: r.models };
 }
 
-/** Runs the harness's own login (a browser page opens): { ok, error }. */
-export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner): Promise<{ ok: boolean; error?: string }> {
+/** Runs the harness's own login (a browser page opens; `device`: Codex's code instead): { ok, error }. */
+export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner, device = false): Promise<{ ok: boolean; error?: string }> {
   const b = bridge();
   if (!b) return { ok: false, error: 'Only in the desktop app.' };
-  return (await b.signIn(planEngine(engines, runner).eng).catch((e: Error) => ({ ok: false, error: e.message }))) ?? { ok: false };
+  return (await b.signIn(planEngine(engines, runner).eng, { device }).catch((e: Error) => ({ ok: false, error: e.message }))) ?? { ok: false };
 }
+
+type SignInBridge = { onSignInLine?(cb: (id: string, line: string) => void): void; cancelSignIn?(): Promise<boolean> };
+const signInBridge = () => (window as { office?: { engines?: SignInBridge } }).office?.engines;
+const lineListeners = new Set<(id: string, line: string) => void>();
+let listening = false;
+/** What a sign-in prints as it goes (the page to open, a code to type), for as long as `cb` is kept: returns how to stop. */
+export function onSignInLine(cb: (id: string, line: string) => void): () => void {
+  if (!listening) {
+    signInBridge()?.onSignInLine?.((id, line) => lineListeners.forEach((l) => l(id, line)));
+    listening = true;
+  }
+  lineListeners.add(cb);
+  return () => lineListeners.delete(cb);
+}
+/** Stop a sign-in that's waiting for the browser. */
+export const cancelSignIn = () => signInBridge()?.cancelSignIn?.() ?? Promise.resolve(false);
 
 /**
  * A harness's or provider's engine keeps the models picked for each role

@@ -17,7 +17,11 @@ contextBridge.exposeInMainWorld('office', {
     /** The email each engine is signed in with (null: not signed in, or on a key). */
     accounts: (engines) => ipcRenderer.invoke('engine:accounts', engines),
     /** Sign Codex (ChatGPT) or Gemini CLI (Google) in: the browser opens. */
-    signIn: (engine) => ipcRenderer.invoke('engine:sign-in', engine),
+    signIn: (engine, opts) => ipcRenderer.invoke('engine:sign-in', engine, opts),
+    /** What a sign-in prints as it goes: the page to open, a code to type. */
+    onSignInLine: (cb) => ipcRenderer.on('engine:sign-in-line', (_e, id, line) => cb(id, line)),
+    /** Stop a sign-in that's waiting for the browser. */
+    cancelSignIn: () => ipcRenderer.invoke('engine:sign-in-cancel'),
   },
   /** Money spent on engines paid by the token, against the spending cap. */
   /** The office from the terminal, set up from Settings (electron/terminal.mjs). */
