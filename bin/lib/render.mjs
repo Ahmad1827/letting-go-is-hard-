@@ -173,3 +173,14 @@ export function wrap(text, width) {
   while (out.length && !out[out.length - 1]) out.pop();
   return out;
 }
+
+/**
+ * How to pick conversations up yourself, the way a harness says it when you
+ * leave: "Resume Ann's session with: cd ... && claude --resume ...".
+ */
+export function resumeLines(list) {
+  return list
+    .filter((r) => r.command || r.note)
+    .map((r) => (r.command ? `${c.dim(`Resume ${r.name}'s session with:`)} ${r.command}${r.note ? `\n  ${c.dim(r.note)}` : ''}` : c.dim(`${r.name}: ${r.note}`)))
+    .join('\n');
+}

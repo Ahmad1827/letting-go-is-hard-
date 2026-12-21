@@ -5,7 +5,7 @@ import { connect, Said } from './lib/client.mjs';
 import { reach, startOffice } from './lib/start.mjs';
 import { HELP, parse, run } from './lib/commands.mjs';
 import { readFileSync } from 'node:fs';
-import { c } from './lib/render.mjs';
+import { c, resumeLines } from './lib/render.mjs';
 
 /** This lgih's version: the app's it came with. */
 function version() {
@@ -55,8 +55,11 @@ async function main() {
       if (e instanceof Said && e.closed) return console.log(c.dim('The office isn’t running.'));
       throw e;
     }
+    // everyone's conversation, to pick up in a terminal: the way a harness says it when you leave
+    const resumes = await office.call('resume', {}).catch(() => []);
     const r = await office.call('quit', { finish: !!flags.finish });
     office.close();
+    if (resumes.length) console.log(resumeLines(resumes));
     return console.log(
       r.finishing
         ? `${c.green('✓')} ${r.finishing} ${r.finishing === 1 ? 'agent finishes their job' : 'agents finish their jobs'} in the background, then the office closes by itself.`
