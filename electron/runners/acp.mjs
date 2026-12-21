@@ -23,6 +23,9 @@ function mcpFor(cwd) {
 
 /** A tool call as the office names its tools (the way Claude Code's are shown). */
 export function toolOf(u, flavor) {
+  // an MCP server's tool (Antigravity's call_mcp_tool), named the way Claude Code names it: mcp__office__ask
+  const mcp = u.rawInput ?? u.args;
+  if (mcp?.ServerName && mcp?.ToolName) return { name: `mcp__${mcp.ServerName}__${mcp.ToolName}`, input: mcp.Arguments ?? {} };
   const where = u.locations?.[0]?.path ?? u.content?.find((c) => c.type === 'diff')?.path ?? '';
   const title = String(u.title ?? '');
   switch (u.kind) {
