@@ -480,8 +480,13 @@ how it's doing (how many are working, ▲ when something waits for you). Click a
 shift+F4, alt+1..9, `/view backend`) and the console switches to that team's terminal: its recent
 lines come back, only its people stream past, and what you type goes to the team (its lead decides
 what happens). Click *+ new team* (or F5, or `/team new`) for a small panel: a name (one is
-suggested), how many people, the engine and model for new hires, and whether free people who
-aren't on a team go first. Enter hires whoever is missing, makes the team and switches to it.
+suggested) and a row for each seat, the lead and the workers, each with its own engine and
+model, so one team can be an Opus lead with Sonnet and GPT workers (←→ the model, `e` the engine,
+`+` another seat, `x` one fewer). A free person who isn't on a team and already works on a seat's
+engine and model takes it; everyone else is hired for theirs. Enter makes the team and switches
+to it. From a shell: `lgih team new Web --seats opus,sonnet,codex/gpt-5.5` (a model, an engine,
+or `engine/model` for each seat; the first leads). GPT and Gemini need their engine (Codex,
+Antigravity) added in the app's Settings → Engines first.
 With the console asking for clicks, shift+drag selects text in most terminals; the wheel gives
 the mouse back to the terminal for scrolling until you press a key. `LGIH_NO_MOUSE=1` leaves the
 mouse alone.

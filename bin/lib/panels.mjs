@@ -241,10 +241,13 @@ export function skillsPanel(ui, agent) {
 const TEAM_NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima'];
 
 /**
- * A new team in a few keys: its name (type it), how many people (a lead and
- * the rest), the engine and model new hires get, and whether free people who
- * aren't on a team go first. Enter makes it: hires whoever is needed, makes the
- * team, and the console switches to its terminal (`ui.view(name)`).
+ * A new team in a few keys: its name (type it), then a row for each seat (the
+ * lead, then the workers), each with its own engine and model, so one team can
+ * mix Opus, Sonnet, GPT and Gemini. ←→ changes a seat's model, e its engine, +
+ * adds a seat (like the one before), x takes one away. A free person who isn't
+ * on a team and already works on a seat's engine and model takes that seat;
+ * anyone else is hired for it. Enter makes it, and the console switches to its
+ * terminal (`ui.view(name)`).
  * `ui` is the console: {office, agents(), teams(), engines, print, close, refresh, view(name)}.
  */
 export function newTeamPanel(ui, given = '') {
@@ -252,19 +255,32 @@ export function newTeamPanel(ui, given = '') {
   let name = given || TEAM_NAMES.find((n) => !taken.has(n.toLowerCase())) || `Team ${ui.teams().length + 1}`;
   /** Typed over the suggestion: the first key replaces it (a name given with /team new is kept). */
   let typed = !!given;
-  let size = 3;
-  let engineAt = Math.max(0, ui.engines.findIndex((e) => e.default));
-  let model = '';
+  const first = ui.engines.find((e) => e.default) ?? ui.engines[0];
+  /** The seats: the lead first. A model of '' is the engine's own default. */
+  const seats = [0, 1, 2].map(() => ({ engine: first?.id ?? '', model: '' }));
   let freeFirst = true;
+  /** 0 is the name, then a row per seat, then who, then the button. */
   let field = 0;
   let flash = '';
   let making = false;
+  const MAX_SEATS = 8;
 
-  const FIELDS = ['name', 'size', 'engine', 'model', 'who', 'make'];
-  const engine = () => ui.engines[engineAt];
-  const modelName = (e, m) => (!m ? 'its default model' : e?.labels?.[m] || m);
-  /** Free people who aren't on a team, and aren't waiting on you. */
-  const free = () => ui.agents().filter((a) => !a.team && !BUSY.has(a.activity) && !a.needsYou);
+  const engineOf = (id) => ui.engines.find((e) => e.id === id);
+  const modelName = (e, m) => (!m ? 'default model' : e?.labels?.[m] || m);
+  const seatRow = (i) => 1 + i;
+  const whoRow = () => 1 + seats.length;
+  const makeRow = () => 2 + seats.length;
+  const rows = () => 3 + seats.length;
+  const seatAt = () => (field >= 1 && field <= seats.length ? field - 1 : -1);
+
+  /** Who takes each seat: a free person on that engine and model, or nobody (someone's hired). */
+  function fill() {
+    const pool = freeFirst ? ui.agents().filter((a) => !a.team && !BUSY.has(a.activity) && !a.needsYou) : [];
+    return seats.map((s) => {
+      const i = pool.findIndex((a) => (a.engineId ?? '') === s.engine && (a.model ?? '') === s.model);
+      return i < 0 ? null : pool.splice(i, 1)[0];
+    });
+  }
 
   async function make() {
     if (making) return;
@@ -278,13 +294,19 @@ export function newTeamPanel(ui, given = '') {
       return ui.refresh();
     }
     making = true;
-    const people = freeFirst ? free().slice(0, size).map((a) => a.name) : [];
-    const reused = people.length;
+    const filled = fill();
+    const toHire = filled.filter((x) => !x).length;
+    const people = [];
+    let hired = 0;
     try {
-      while (people.length < size) {
-        flash = c.dim(`Hiring ${people.length - reused + 1} of ${size - reused}…`);
+      for (const [i, s] of seats.entries()) {
+        if (filled[i]) {
+          people.push(filled[i].name);
+          continue;
+        }
+        flash = c.dim(`Hiring ${++hired} of ${toHire}…`);
         ui.refresh();
-        const r = await ui.office.call('hire', { engine: engine()?.id, model: model || undefined });
+        const r = await ui.office.call('hire', { engine: s.engine || undefined, model: s.model || undefined });
         people.push(r.name);
       }
     } catch (e) {
@@ -299,6 +321,7 @@ export function newTeamPanel(ui, given = '') {
     try {
       const r = await ui.office.call('team.create', { name: title, manager: people[0], workers: people.slice(1) });
       ui.close();
+      const reused = filled.filter(Boolean).length;
       ui.print(`${c.green('✓')} ${c.bold(r.team)}: ${who(r.manager)} leads ${r.workers.map(who).join(', ')}${reused ? c.dim(` (${reused} who ${reused === 1 ? 'was' : 'were'} free, the rest new)`) : ''}.`);
       ui.view(r.team);
     } catch (e) {
@@ -309,20 +332,28 @@ export function newTeamPanel(ui, given = '') {
   }
 
   return {
-    height: () => FIELDS.length + 2,
+    height: () => Math.min(rows(), MAX_ROWS) + 2,
     lines(w) {
-      const e = engine();
-      const n = free().length;
       const mark = (i) => (i === field ? c.cyan('›') : ' ');
-      const choice = (i, s) => (i === field ? c.bold(`‹ ${s} ›`) : s);
-      const out = [title('New team', 'a lead and the rest work on it together; you talk to the whole team')];
+      const filled = fill();
+      const out = [title('New team', 'each seat its own engine and model; you talk to the whole team')];
       out.push(`${mark(0)} ${pad(c.dim('Name'), 10)} ${field === 0 ? `${c.bold(name)}${c.cyan('▏')}` : c.bold(name)}`);
-      out.push(`${mark(1)} ${pad(c.dim('People'), 10)} ${choice(1, String(size))} ${c.dim(`a lead and ${size - 1} more`)}`);
-      out.push(`${mark(2)} ${pad(c.dim('Engine'), 10)} ${choice(2, e?.name ?? 'Claude Code')} ${c.dim('for new hires')}`);
-      out.push(`${mark(3)} ${pad(c.dim('Model'), 10)} ${choice(3, modelName(e, model))}`);
-      out.push(`${mark(4)} ${pad(c.dim('Who'), 10)} ${choice(4, freeFirst ? `free people first (${n} free), then new hires` : 'all new hires')}`);
-      out.push(`${mark(5)} ${field === 5 ? c.bold(c.green('[ Make the team ]')) : c.green('[ Make the team ]')}`);
-      out.push(flash || keys(['↑↓', 'field'], ['←→', 'change'], ['type', 'name'], ['enter', 'make it'], ['esc', 'cancel']));
+      const list = seats.map((s, i) => {
+        const e = engineOf(s.engine);
+        const here = seatRow(i) === field;
+        const model = here ? c.bold(`‹ ${modelName(e, s.model)} ›`) : modelName(e, s.model);
+        const by = filled[i] ? c.dim(`→ ${filled[i].name} (free)`) : c.dim('→ someone new');
+        return `${mark(seatRow(i))} ${pad(c.dim(i ? `Worker ${i}` : 'Lead'), 10)} ${pad(e?.name ?? s.engine, 14)} ${pad(model, 24)} ${by}`;
+      });
+      // a long team: the seats around the one chosen
+      const at = Math.max(0, seatAt());
+      const room = Math.max(1, MAX_ROWS - 3);
+      const { items } = slice(list, at, Math.min(room, list.length));
+      out.push(...items);
+      out.push(`${mark(whoRow())} ${pad(c.dim('Who'), 10)} ${whoRow() === field ? c.bold(`‹ ${freeFirst ? 'free people first, then new hires' : 'all new hires'} ›`) : freeFirst ? 'free people first, then new hires' : 'all new hires'}`);
+      out.push(`${mark(makeRow())} ${makeRow() === field ? c.bold(c.green(`[ Make the team of ${seats.length} ]`)) : c.green(`[ Make the team of ${seats.length} ]`)}`);
+      const one = ui.engines.length < 2 ? c.dim(' · one engine: add Codex or Antigravity in the app’s Settings → Engines for GPT or Gemini') : '';
+      out.push(flash || `${seatAt() >= 0 ? keys(['←→', 'model'], ['e', 'engine'], ['+', 'add seat'], ['x', 'remove'], ['enter', 'make']) : keys(['↑↓', 'field'], ['type', 'name'], ['enter', 'make it'], ['esc', 'cancel'])}${one}`);
       return out.map((l) => fit(l, w));
     },
     key(str, key = {}) {
@@ -331,9 +362,9 @@ export function newTeamPanel(ui, given = '') {
       if (k === 'escape' || (key.ctrl && k === 'c') || k === 'f5') return ui.close();
       if (making) return;
       if (k === 'return') return void make();
-      if (k === 'up' || (k === 'tab' && key.shift)) field = (field - 1 + FIELDS.length) % FIELDS.length;
-      else if (k === 'down' || k === 'tab') field = (field + 1) % FIELDS.length;
-      else if (FIELDS[field] === 'name') {
+      if (k === 'up' || (k === 'tab' && key.shift)) field = (field - 1 + rows()) % rows();
+      else if (k === 'down' || k === 'tab') field = (field + 1) % rows();
+      else if (field === 0) {
         if (k === 'backspace') {
           name = typed ? name.slice(0, -1) : '';
           typed = true;
@@ -341,17 +372,32 @@ export function newTeamPanel(ui, given = '') {
           name = typed ? name + str : str;
           typed = true;
         }
-      } else if (k === 'left' || k === 'right') {
-        const step = k === 'left' ? -1 : 1;
-        if (FIELDS[field] === 'size') size = Math.min(8, Math.max(2, size + step));
-        else if (FIELDS[field] === 'engine' && ui.engines.length) {
-          engineAt = (engineAt + step + ui.engines.length) % ui.engines.length;
-          model = '';
-        } else if (FIELDS[field] === 'model') {
-          const options = ['', ...(engine()?.models ?? [])];
-          model = options[(Math.max(0, options.indexOf(model)) + step + options.length) % options.length];
-        } else if (FIELDS[field] === 'who') freeFirst = !freeFirst;
-      }
+      } else if (seatAt() >= 0) {
+        const s = seats[seatAt()];
+        if (k === 'left' || k === 'right') {
+          const options = ['', ...(engineOf(s.engine)?.models ?? [])];
+          s.model = options[(Math.max(0, options.indexOf(s.model)) + (k === 'left' ? -1 : 1) + options.length) % options.length];
+        } else if (k === 'e') {
+          if (ui.engines.length < 2) flash = c.dim('There’s one engine: add Codex or Antigravity in the app’s Settings → Engines.');
+          else {
+            const i = ui.engines.findIndex((e) => e.id === s.engine);
+            s.engine = ui.engines[(i + 1) % ui.engines.length].id;
+            s.model = '';
+          }
+        } else if (str === '+' || k === 'insert') {
+          if (seats.length >= MAX_SEATS) flash = c.dim(`${MAX_SEATS} is the most.`);
+          else {
+            seats.splice(seatAt() + 1, 0, { ...s });
+            field++;
+          }
+        } else if (k === 'x' || k === 'delete' || str === '-') {
+          if (seats.length <= 2) flash = c.dim('A team is a lead and at least one more.');
+          else {
+            seats.splice(seatAt(), 1);
+            field = Math.min(field, seats.length);
+          }
+        }
+      } else if (field === whoRow() && (k === 'left' || k === 'right' || k === 'space')) freeFirst = !freeFirst;
       ui.refresh();
     },
   };

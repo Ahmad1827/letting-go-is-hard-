@@ -26,6 +26,7 @@ ${c.bold('Give work')}
                                    (exit code 0 done, 2 waiting for you, 3 still working)
   lgih hire [--engine <e>] [--model <m>] [--task <message>]
   lgih team new <name> --manager <agent> --workers <a,b> [--task <message>]
+  lgih team new <name> --seats opus,sonnet,codex/gpt-5.5   someone new for each seat, on that model (the first leads)
   lgih team disband|join|leave ...
 
 ${c.bold('Decide')}
@@ -99,6 +100,27 @@ function projectOf(flags, root) {
   if (flags['no-project']) return undefined;
   if (flags.project) return path.resolve(String(flags.project));
   return folderHere(root);
+}
+
+/**
+ * A seat as typed: a model ("opus", "claude-sonnet-5-5"), an engine ("codex"),
+ * or both ("codex/gpt-5.5"), by id, name or the start of one. Gives what hire takes.
+ */
+export function seatOf(engines, text) {
+  const [a, b] = text.includes('/') ? text.split('/') : [null, text];
+  const key = (x) => String(x ?? '').trim().toLowerCase();
+  const byName = (e, k) => key(e.id) === k || key(e.name) === k || key(e.name).startsWith(k);
+  let engine = a ? engines.find((e) => byName(e, key(a))) : null;
+  if (a && !engine) throw new Said(`No engine called “${a}” (there’s ${engines.map((e) => e.name).join(', ')}).`);
+  // one word: an engine's name, or a model of the default engine (or any engine that has it)
+  if (!a && engines.some((e) => byName(e, key(b)))) return { engine: engines.find((e) => byName(e, key(b))).id };
+  const pool = engine ? [engine] : [...engines.filter((e) => e.default), ...engines.filter((e) => !e.default)];
+  for (const e of pool) {
+    const k = key(b);
+    const m = e.models.find((id) => key(id) === k || key(e.labels?.[id]) === k) ?? e.models.find((id) => key(id).includes(k) || key(e.labels?.[id]).includes(k));
+    if (m) return { engine: e.id, model: m };
+  }
+  throw new Said(`No model “${b}”${engine ? ` on ${engine.name}` : ''} (lgih engines lists them).`);
 }
 
 export const need = (v, what) => {
@@ -201,6 +223,16 @@ export async function run(office, cmd, rest, flags, print = console.log) {
       const [sub, ...args] = rest;
       if (sub === 'new' || sub === 'create') {
         const s = await call('status');
+        // --seats opus,sonnet,codex/gpt-5.5: someone new for each seat, on that engine and model, the first leading
+        if (flags.seats) {
+          const engines = await call('engines');
+          const seats = String(flags.seats).split(',').map((x) => x.trim()).filter(Boolean).map((x) => seatOf(engines, x));
+          if (seats.length < 2) throw new Said('A team is a lead and at least one more: --seats opus,sonnet');
+          const people = [];
+          for (const seat of seats) people.push((await call('hire', seat)).name);
+          const r = await call('team.create', { name: args.join(' ') || flags.name, manager: people[0], workers: people.slice(1), task: flags.task, project: flags.task ? projectOf(flags, s.projectsRoot) : undefined });
+          return out(flags, r, `${c.green('✓')} ${c.bold(r.team)}: ${who(r.manager)} leads ${r.workers.map(who).join(', ')}.`);
+        }
         const workers = String(need(flags.workers, '--workers')).split(',').map((w) => w.trim()).filter(Boolean);
         const r = await call('team.create', { name: args.join(' ') || flags.name, manager: need(flags.manager, '--manager'), workers, task: flags.task, project: flags.task ? projectOf(flags, s.projectsRoot) : undefined });
         return out(flags, r, `${c.green('✓')} ${c.bold(r.team)}: ${who(r.manager)} leads ${r.workers.map(who).join(', ')}.`);
