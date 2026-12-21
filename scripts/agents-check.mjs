@@ -92,6 +92,7 @@ try {
   const log = (await call('log', { agent: ann.name, lines: 200 })).term;
   const asked = log.find((e) => e.k === 'tool' && /ask/i.test(e.name));
   check(!!asked, `${ann.name} used the ask tool`, log.filter((e) => e.k === 'tool').map((e) => e.name));
+  check(!log.some((e) => e.k === 'tool' && e.name === 'ToolSearch'), 'the office tools were there without a tool search first', log.filter((e) => e.k === 'tool').map((e) => e.name));
   const got = log.find((e) => e.k === 'user' && e.from === bob.name);
   check(!!got && /pineapple/i.test(got.text), `the answer came back to ${ann.name} in the same step`, log.slice(-20));
   const tells = log.filter((e) => e.k === 'user' && /says: .*pineapple/i.test(e.text ?? ''));

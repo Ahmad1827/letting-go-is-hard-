@@ -137,7 +137,8 @@ export function startTalk(call) {
       case 'ping':
         return ok({});
       case 'tools/list':
-        return ok({ tools: TOOLS });
+        // always in the prompt (Claude Code would otherwise hide them behind a tool search, a step before every first use)
+        return ok({ tools: TOOLS.map((tool) => ({ ...tool, _meta: { 'anthropic/alwaysLoad': true } })) });
       case 'tools/call': {
         const name = params?.name;
         if (!TOOLS.some((t) => t.name === name)) return { jsonrpc: '2.0', id, error: { code: -32602, message: `No tool called ${name}` } };
