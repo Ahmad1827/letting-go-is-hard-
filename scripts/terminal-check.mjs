@@ -101,13 +101,17 @@ const METHODS = {
     heard.push({ pitch: decision, text });
     return { agent: 'dan', name: 'Dan', decision };
   },
-  hire: () => {
+  hire: (p) => {
+    heard.push({ hired: p });
     const name = ['Eve', 'Fay', 'Gus', 'Hal'].find((x) => !office.agents.some((a) => a.name === x)) ?? 'Ivy';
     office.agents.push(agent(name.toLowerCase(), name));
     emit('agents', office.agents);
     return { agent: name.toLowerCase(), name };
   },
-  engines: () => [{ id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-opus-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5' }, skills: true }],
+  engines: () => [
+    { id: 'claude', name: 'Claude Code', harness: 'Claude Code', default: true, models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'], labels: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5' }, skills: true },
+    { id: 'codex', name: 'Codex', harness: 'Codex', default: false, models: ['gpt-5.5', 'gpt-5.5-mini'], labels: {}, skills: false },
+  ],
   'team.create': ({ name, manager, workers }) => {
     heard.push({ team: name, manager, workers });
     office.teams = [...office.teams, { id: `t${office.teams.length + 1}`, name, manager, workers, task: null }];
@@ -347,7 +351,7 @@ const made = [];
 const teamUi = {
   ...ui,
   teams: () => [{ name: 'Alpha' }],
-  agents: () => [agent('ann', 'Ann'), agent('bob', 'Bob', { activity: 'thinking' }), agent('cat', 'Cat', { team: 'Alpha' })],
+  agents: () => [agent('ann', 'Ann', { engineId: 'claude' }), agent('bob', 'Bob', { activity: 'thinking', engineId: 'claude' }), agent('cat', 'Cat', { team: 'Alpha', engineId: 'claude' })],
   office: {
     call: async (method, params) => {
       made.push([method, params]);
@@ -365,22 +369,47 @@ const teamUi = {
   ],
 };
 const nt = newTeamPanel(teamUi);
-check(nt.lines(100).some((l) => /Name\s+Bravo/.test(l)), 'a new team is offered the first name not taken (Alpha is)');
+check(nt.lines(120).some((l) => /Name\s+Bravo/.test(l)), 'a new team is offered the first name not taken (Alpha is)');
 for (const ch of 'Web') nt.key(ch, { name: ch.toLowerCase() });
-check(nt.lines(100).some((l) => /Name\s+Web/.test(l)), 'typing replaces the suggested name');
+check(nt.lines(120).some((l) => /Name\s+Web/.test(l)), 'typing replaces the suggested name');
+check(nt.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 3, 'it starts as three seats: a lead and two workers');
 nt.key(undefined, { name: 'down' });
 nt.key(undefined, { name: 'right' });
 nt.key(undefined, { name: 'down' });
-nt.key(undefined, { name: 'down' });
+nt.key('e', { name: 'e' });
 nt.key(undefined, { name: 'right' });
-check(nt.lines(100).some((l) => /People\s+.*4.*a lead and 3/.test(l)) && nt.lines(100).some((l) => /Opus 5\.5/.test(l)), '←→ sets how many people and the model for new hires');
+nt.key(undefined, { name: 'down' });
+nt.key('+', { name: undefined });
+let rowsNow = nt.lines(140);
+check(rowsNow.some((l) => /Lead\s+Claude Code\s+Opus 5\.5/.test(l)) && rowsNow.some((l) => /Worker 1\s+Codex\s+gpt-5\.5/.test(l)), 'each seat has its own engine and model: an Opus lead, a GPT worker');
+check(rowsNow.filter((l) => /Worker \d/.test(l)).length === 3 && rowsNow.some((l) => /Ann \(free\)/.test(l)), '+ adds a seat like the one before; a free person on that engine and model takes one');
 nt.key(undefined, { name: 'return' });
 await new Promise((r) => setTimeout(r, 20));
-const hires = made.filter(([m]) => m === 'hire');
+const hires = made.filter(([m]) => m === 'hire').map(([, p]) => `${p.engine}/${p.model ?? ''}`);
 const created = made.find(([m]) => m === 'team.create')?.[1];
-check(hires.length === 3 && hires.every(([, p]) => p.model === 'claude-opus-5-5' && p.engine === 'claude'), 'Enter hires who’s missing, on that engine and model (Ann is free and goes first; Bob is busy, Cat is on a team)');
-check(created?.name === 'Web' && created.manager === 'Ann' && created.workers.length === 3, 'then makes the team, the free one leading');
+check(hires.join(' ') === 'claude/claude-opus-5-5 codex/gpt-5.5 claude/', 'Enter hires each missing seat on its own engine and model', hires);
+check(created?.name === 'Web' && created.workers.length === 3 && created.workers.includes('Ann') && created.manager !== 'Ann', 'then makes the team: the Opus hire leads, Ann has her seat');
 check(made.at(-1)?.[0] === 'view' && made.at(-1)[1] === 'Web', 'and the console switches to the new team’s terminal');
+const two = newTeamPanel(teamUi);
+two.key(undefined, { name: 'down' });
+two.key('x', { name: 'x' });
+two.key('x', { name: 'x' });
+check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x takes a seat away, down to a lead and one more');
+
+{
+  const { seatOf } = await import('../bin/lib/commands.mjs');
+  const engines = METHODS.engines();
+  const seat = (x) => { try { return JSON.stringify(seatOf(engines, x)); } catch (e) { return e.message; } };
+  check(seat('opus') === '{"engine":"claude","model":"claude-opus-5-5"}' && seat('sonnet') === '{"engine":"claude","model":"claude-sonnet-5-5"}', '--seats: "opus" is the newest Opus, "sonnet" Sonnet');
+  check(seat('codex/gpt-5.5') === '{"engine":"codex","model":"gpt-5.5"}' && seat('gpt-5.5-mini') === '{"engine":"codex","model":"gpt-5.5-mini"}' && seat('codex') === '{"engine":"codex"}', 'an engine and model, a model only another engine has, or an engine on its default');
+  check(/No model “gemini”/.test(seat('gemini')) && /No engine called “agy”/.test(seat('agy/x')), 'what isn’t there is said plainly');
+  const before = heard.length;
+  const r = await lgih('team', 'new', 'Mixed', '--seats', 'opus,sonnet,codex/gpt-5.5');
+  const hiredNow = heard.slice(before).filter((h) => h.hired).map((h) => `${h.hired.engine}/${h.hired.model ?? ''}`);
+  check(r.code === 0 && hiredNow.join(' ') === 'claude/claude-opus-5-5 claude/claude-sonnet-5-5 codex/gpt-5.5' && heard.some((h) => h.team === 'Mixed' && h.workers.length === 2), 'lgih team new Mixed --seats opus,sonnet,codex/gpt-5.5 hires each on its model and makes the team');
+  office.teams = office.teams.filter((x) => x.name !== 'Mixed');
+  for (const a of office.agents) if (a.team === 'Mixed') a.team = null;
+}
 
 // ---------------------------------------------------------------- lgih brought up to date by the office it starts
 
