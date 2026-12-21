@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, engineIn } from './agents/crew';
 import { knobsFor, paceOf, PLANS, STYLES, type Plan, type Style } from './agents/pace';
 import type { EngineConfig, ModelPrice, ProviderConfig, Settings } from './agents/types';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './ui/pixels';
-import { applyTiers, engineLine, HARNESSES, QUICK, quickAdd, type Listed, type QuickRunner } from './ui/quickadd';
+import { accountsOf, applyTiers, engineLine, HARNESSES, QUICK, quickAdd, type Listed, type QuickRunner } from './ui/quickadd';
 
 /** Something the terminal can't do, said the way it shows it. */
 export class Said extends Error {}
@@ -79,6 +79,18 @@ function termStatus(fresh = false): Promise<TermStatus | null> | TermStatus | nu
   if (!term.asking && Date.now() - term.at > 30_000) void ask();
   return term.status;
 }
+/**
+ * The email each engine is signed in with, as last read (reading Codex's can
+ * mean asking it): read again after 20 seconds, and right after signing in or
+ * adding one.
+ */
+let emails: { at: number; key: string; byId: Record<string, string | null> } | null = null;
+async function emailsOf(s: Settings, fresh = false) {
+  const key = JSON.stringify(s.engines.map((e) => [e.id, e.auth, e.ownLogin, e.env, e.command]));
+  if (fresh || !emails || emails.key !== key || Date.now() - emails.at > 20_000) emails = { at: Date.now(), key, byId: await accountsOf(s.engines) };
+  return emails.byId;
+}
+const forgetEmails = () => (emails = null);
 /** Each engine's listed models, once loaded here. */
 const listed = new Map<string, Listed[]>();
 
@@ -135,12 +147,13 @@ async function mainPage(s: Settings): Promise<Page> {
   const term = await termStatus();
   const warm = s.keepWarm ?? { on: false, minutes: 55, hours: 12 };
   const cap = s.spendCap ?? { day: 0, month: 0 };
+  const who = await emailsOf(s);
   const rows: Row[] = [
     { kind: 'head', label: 'Projects' },
     { kind: 'text', key: 'projectsRoot', label: 'Projects folder', value: s.projectsRoot, hint: 'The folder whose sub-folders are your projects.' },
 
     { kind: 'head', label: 'AI engines' },
-    ...s.engines.map((e): Row => ({ kind: 'open', key: `engine:${e.id}`, page: `engine:${e.id}`, label: `${engineLine(e)}${e.id === def.id ? '  (new hires)' : ''}`, hint: 'Enter: its login, key, models, test, remove…' })),
+    ...s.engines.map((e): Row => ({ kind: 'open', key: `engine:${e.id}`, page: `engine:${e.id}`, label: `${engineLine(e, who[e.id])}${e.id === def.id ? '  (new hires)' : ''}`, hint: 'Enter: its login, key, models, test, remove…' })),
     ...(Object.keys(QUICK) as QuickRunner[]).map((runner): Row => {
       const has = s.engines.some((e) => e.runner === runner && (e.auth ?? 'plan') === 'plan' && !e.ownLogin);
       return { kind: 'action', key: `quick:${runner}`, label: has ? `↻ ${QUICK[runner]}: bring its models up to date` : `+ ${QUICK[runner]}`, hint: 'The one signed in on this computer, on its plan, with every model it offers.' };
@@ -220,7 +233,9 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
   const harness = e.runner ? HARNESSES[e.runner] : null;
   const preset = e.provider ? (await presets()).find((p) => p.id === e.provider!.preset) : null;
   const info = keyed(e) ? (await office()?.engines?.keyInfo([e.id]).catch(() => ({}) as Record<string, KeyInfo>))?.[e.id] : undefined;
-  const rows: Row[] = [{ kind: 'line', label: engineLine(e), tone: 'dim' }];
+  const email = (await emailsOf(s))[e.id];
+  const rows: Row[] = [{ kind: 'line', label: engineLine(e, email), tone: 'dim' }];
+  if (onPlan(e)) rows.push(email ? { kind: 'line', label: `Signed in as ${email}`, tone: 'ok' } : { kind: 'line', label: 'Not signed in yet (or its email can’t be read): Sign in below.', tone: 'warn' });
   if (harness) rows.push({ kind: 'line', label: harness.hint, tone: 'dim' });
   if (preset) rows.push({ kind: 'line', label: preset.hint, tone: 'dim' });
   rows.push({ kind: 'text', key: 'name', label: 'Name', value: e.name });
@@ -382,6 +397,7 @@ export async function actOn(s: Settings, page: string, key: string, value: unkno
       const runner = key.slice(6) as QuickRunner;
       const got = wait(5000);
       const r = await quickAdd(s, runner);
+      forgetEmails();
       if (!r.ok) return { ok: false, text: r.why === 'signin' ? `${r.text} Press s to sign in (a page opens in your browser).` : r.text, signIn: r.why === 'signin' ? key : undefined };
       const names = r.engine.models.filter((m) => m.id).map((m) => m.label);
       return { ok: true, settings: (await got) ?? s, text: `✓ ${QUICK[runner]} ${r.added ? 'is added' : 'is up to date'}: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. Pick it per person (F2) or per seat (F5).` };
@@ -408,7 +424,10 @@ export async function actOn(s: Settings, page: string, key: string, value: unkno
   if (key === 'signin') {
     if (!b?.engines) return { ok: false, text: 'Only with the desktop app running.' };
     const r = await b.engines.signIn(e);
-    return { ok: r.ok, text: r.ok ? `✓ Signed in. Test it to be sure${e.runner || e.provider ? ', then load its models' : ''}.` : `Signing in didn’t finish${r.error ? `: ${r.error}` : ''}. Try again.` };
+    forgetEmails();
+    if (!r.ok) return { ok: false, text: `Signing in didn’t finish${r.error ? `: ${r.error}` : ''}. Try again.` };
+    const email = (await emailsOf(s, true))[e.id];
+    return { ok: true, text: `✓ Signed in${email ? ` as ${email}` : ''}. Test it to be sure${e.runner ? ', then load its models' : ''}.` };
   }
   if (key === 'test') {
     const r = await b?.settings?.testEngine(e);

@@ -47,13 +47,24 @@ export const HARNESSES = {
   },
 } as const;
 
-/** An engine on one line: its name, whose plan or key, how many models. */
-export function engineLine(eng: EngineConfig) {
+/**
+ * An engine on one line: its name, whose plan or key (and the email it's
+ * signed in with, when known: null is not signed in), how many models.
+ */
+export function engineLine(eng: EngineConfig, email?: string | null) {
   const on = eng.provider ? (eng.provider.local ? 'this computer' : `${eng.provider.name}, an API key`)
     : eng.runner ? (eng.auth === 'key' ? 'an API key' : eng.runner === 'codex' ? 'your ChatGPT plan' : 'your Google account')
     : eng.env?.CLAUDE_CONFIG_DIR || eng.ownLogin ? 'another Claude account' : 'your Claude plan';
+  const who = email ? ` (${email})` : email === null && !keyedOrLocal(eng) ? ' (not signed in)' : '';
   const n = eng.models.filter((m) => m.id).length;
-  return `${eng.name} · ${on}${n ? ` · ${n} model${n === 1 ? '' : 's'}` : ''}`;
+  return `${eng.name} · ${on}${who}${n ? ` · ${n} model${n === 1 ? '' : 's'}` : ''}`;
+}
+const keyedOrLocal = (e: EngineConfig) => !!e.provider || e.auth === 'key';
+
+/** The email each engine is signed in with, by id, as the app reads it (electron/accounts.mjs); {} outside the app. */
+export async function accountsOf(engines: EngineConfig[]): Promise<Record<string, string | null>> {
+  const b = (window as { office?: { engines?: { accounts?(e: EngineConfig[]): Promise<Record<string, string | null>> } } }).office?.engines;
+  return (await b?.accounts?.(engines).catch(() => ({}))) ?? {};
 }
 
 export type QuickRunner = 'codex' | 'antigravity';
