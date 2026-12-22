@@ -54,7 +54,7 @@ The styles, as they are on Max 5x:
 | Pacer | pause before a limit | pause before a limit | spread evenly | pause before a limit |
 
 On **Pro** conversations are shorter, there are fewer messages and Normal has no subagents. On **Max 20x** Normal keeps longer conversations, 24/7 runs at full effort with
-everything on, and large jobs in both go to Opus 5.5. With an **API key** there are no usage windows: the pacer
+everything on, and large jobs in both go to Opus 5.6. With an **API key** there are no usage windows: the pacer
 keeps to the spending cap instead (below).
 
 **The pacer** watches your plan's usage windows (5-hour, weekly, and weekly per model):
@@ -106,7 +106,7 @@ turn it on or off from the terminal, with `--minutes` and `--hours`.
 or large. A small job runs on the lighter model (the one ideas are looked for with) at medium
 effort; if it turns out bigger, the agent says so and the job starts again on their usual model.
 A large job gets full effort even when the pace is set lower or everyone works lean (only telling
-that agent to save usage holds it back). *Large jobs use* can send them to a stronger model (Opus 5.5 on Max 20x). Team leads are never moved to the lighter model.
+that agent to save usage holds it back). *Large jobs use* can send them to a stronger model (Opus 5.6 on Max 20x). Team leads are never moved to the lighter model.
 
 **A model you pick for someone is final** until you change it. Everything in this table that
 picks a model or lowers effort only applies to agents left on the default: someone you put on
@@ -209,7 +209,8 @@ the manager researches and pitches an idea big enough for the team. Once the wor
   tells you it's done. Then the manager goes looking for the team's next idea if their
   *Come up with ideas* box is ticked, or waits idle if not.
 
-*Disband* sends everyone back to working on their own.
+*✕ Delete* next to a team's name (or on its terminal, or the ✕ in the terminal view's side list)
+deletes it, asking only whether its people stay, working on their own again, or leave with it.
 
 Roles are quick to change:
 
@@ -263,7 +264,7 @@ shell (or *Close shell* on its tab's right-click menu), or `exit` in it, ends on
 Every team and everyone in the office is listed down the side. **Drag one onto a shell** (or
 its tab) and their terminal opens in that shell and stays there, across restarts too, until
 Ctrl+C or *✕ back to the shell*. A click puts them in the shell you're in; right-click to
-open them in a new shell, fire them or disband the team. `claude linda` or `claude team alpha`
+open them in a new shell, fire them or delete the team. `claude linda` or `claude team alpha`
 typed in a shell does the same as a drag; `claude` on its own runs Claude Code in the current
 folder. /exit or Ctrl+C ends it; if Claude Code crashes it picks the conversation back up.
 
@@ -371,7 +372,7 @@ where they are and keep their job, branch and conversation until you *Reopen* th
 they pick up exactly where they stopped. Messages for them (yours, or a worker's report to
 a held manager) wait until they're back. Holds survive closing the app.
 
-Click an agent to see their full log, switch their model (Fable 5.1, Opus 5.5, Sonnet 5.5,
+Click an agent to see their full log, switch their model (Fable 5.2, Opus 5.6, Sonnet 5.6,
 Haiku 5.5, older versions, or Claude Code's default), stop them, message them, or fire them.
 
 **Terminals:** click a character (or the `>_` next to them in Staff) to open their terminal,
@@ -502,6 +503,10 @@ climbing. Small panels open above those, worked with the keyboard:
   change is kept at once; full access and removing an engine want a second Enter. A key is never
   shown: only its last four characters once it's saved.
 
+**Claude's models** come from the Claude Code you have installed: the office asks it which ones it
+offers when it opens and every few hours, without using any tokens, so a new model shows up by
+itself. To ask now: *↻ Claude's models* in Settings, the same line in F6, or `lgih engines refresh`.
+
 **Teams, a click apart.** Across the top, a tile for the whole office, one for each team and a
 last one that says *+ new team*. Each tile shows the last couple of things that terminal said and
 how it's doing (how many are working, ▲ when something waits for you). Click a tile (or F4 /
@@ -515,6 +520,9 @@ engine and model takes it; everyone else is hired for theirs. Enter makes the te
 to it. From a shell: `lgih team new Web --seats opus,sonnet,codex/gpt-5.5` (a model, an engine,
 or `engine/model` for each seat; the first leads). GPT and Gemini need their engine (Codex,
 Antigravity) added in the app's Settings → Engines first.
+To delete a team, click the × in its tile's corner (or F7, or `/team delete backend`): Enter
+deletes it and keeps its people, ↓ Enter lets them go too. From a shell:
+`lgih team delete backend` (`--people`: they go too).
 With the console asking for clicks, shift+drag selects text in most terminals; the wheel gives
 the mouse back to the terminal for scrolling until you press a key. `LGIH_NO_MOUSE=1` leaves the
 mouse alone.
