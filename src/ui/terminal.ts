@@ -60,7 +60,7 @@ const shortTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >=
 const viewOf = (id: string) => agents.find((a) => a.id === id);
 
 /** Text with the bits of markdown agents use: code blocks, `code`, **bold**, headings. */
-function md(text: string) {
+export function md(text: string) {
   const box = el('div', 't-md');
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const inline = (s: string) =>

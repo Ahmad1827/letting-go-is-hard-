@@ -40,7 +40,7 @@ function namedProject(text: string) {
  * The panels a picture can be dropped anywhere on, widest first: dropping on a
  * terminal's log, the inspector or a popup goes to the message box inside it.
  */
-const ZONES = ['.term-win', '#inspect', '.modal', '#pitch', 'form'];
+const ZONES = ['.term-win', '#chalk-chat', '#inspect', '.modal', '#pitch', 'form'];
 
 /** Read an image file into a base64 picture, scaled down if it's huge. */
 async function load(file: Blob): Promise<Picture & { url: string }> {
