@@ -11,6 +11,7 @@ import { byId, el } from './dom';
 import { deleteTeamButton } from './menu';
 import { badge, initPanels, panels } from './panels';
 import { acceptPictures } from './paste';
+import { initChalk } from './chalk';
 import { initDeck } from './deck';
 import { initTerminals } from './terminal';
 import { initWindows } from './windows';
@@ -792,6 +793,7 @@ export function initHud() {
   initTeams();
   initTerminals();
   initDeck();
+  initChalk();
   const list = byId('agent-list');
   const requests = byId('requests');
   const inspect = byId('inspect');

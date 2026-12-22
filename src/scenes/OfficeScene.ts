@@ -49,7 +49,10 @@ interface OfficeSave {
 const SAVE_KEY = 'lgih.office';
 
 /** Keys typed into a text box are for the text box, not the camera. */
+/** The terminals or the blackboard are over the office: the mouse and keys are theirs (Phaser hears clicks anywhere in the window). */
+const covered = () => document.body.classList.contains('deck-on') || document.body.classList.contains('chalk-on');
 const typing = () => {
+  if (covered()) return true;
   const f = document.activeElement;
   return f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement || f instanceof HTMLSelectElement;
 };
@@ -325,6 +328,8 @@ export class OfficeScene extends Phaser.Scene {
     const sel = this.selected && this.agents.get(this.selected);
     this.ring.setVisible(!!sel);
     if (sel) this.ring.setPosition(Math.round(sel.sprite.x), Math.round(sel.sprite.y)).setDepth(sel.sprite.depth - 0.5);
+    this.input.enabled = !covered();
+    if (!this.input.enabled) this.drag = null;
     this.panWithKeys(delta);
     if (this.dirty && time - this.lastPush > 250) this.pushState(time);
   }

@@ -3,7 +3,7 @@ import type { Limits } from '../agents/crew';
 import type { AgentActivity, Team } from '../agents/types';
 import { byId, el } from './dom';
 import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
-import { deleteTeamMenu, menuButton, popMenu } from './menu';
+import { deleteTeamMenu, menuButton, popMenu, sureButton } from './menu';
 import { NAMES, panels, type PanelName } from './panels';
 import { savedTheme, THEMES, type TermTheme } from './pixels';
 import { closeShell, mountShell, nameOf, newShellId, runningShells, shellFor } from './shell';
@@ -374,23 +374,6 @@ function tab(key: string | null, label: string, dot?: string, title?: string) {
   return b;
 }
 
-/** A menu item that asks once ("Sure?") before it acts. */
-function sureButton(label: string, title: string, act: () => void) {
-  const b = el('button', 'danger', label);
-  b.title = title;
-  let sure = false;
-  b.onclick = () => {
-    if (!sure) {
-      sure = true;
-      b.textContent = `Sure? ${label}`;
-      return;
-    }
-    document.getElementById('deck-menu')?.remove();
-    act();
-  };
-  return b;
-}
-
 /** Right-click on a shell's tab. */
 function shellMenu(id: string, x: number, y: number) {
   const s = shellFor(id);
@@ -516,6 +499,7 @@ function renderStatus() {
 
 function setOn(next: boolean) {
   on = next;
+  if (on) bus.emit('view', 'terminals');
   try {
     localStorage.setItem(KEY, on ? 'terminals' : 'office');
   } catch {
@@ -615,6 +599,8 @@ export function initDeck() {
   themeBtn.onclick = () => bus.emit('theme', THEMES[(THEMES.indexOf(savedTheme()) + 1) % THEMES.length]);
   bus.on('theme', (t: TermTheme) => showTheme(t));
   bus.on('deck:out', () => zoom(null));
+  // the blackboard takes the terminals' place
+  bus.on('view', (v: string) => v !== 'terminals' && on && setOn(false));
   // after everyone else has heard: a new group's terminal must already know the group, or it closes itself
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
