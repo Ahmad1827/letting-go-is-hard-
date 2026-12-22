@@ -13,7 +13,7 @@ import { PassThrough } from 'node:stream';
 import { HOME, Said } from './client.mjs';
 import { folderHere, pickFree, parse, run, words } from './commands.mjs';
 import { c, modelText, needsYou, resumeLines, who } from './render.mjs';
-import { newTeamPanel, peoplePanel, settingsPanel, skillsPanel } from './panels.mjs';
+import { deleteTeamPanel, newTeamPanel, peoplePanel, settingsPanel, skillsPanel } from './panels.mjs';
 import { createBand } from './tiles.mjs';
 import { createLive } from './live.mjs';
 import { createScreen, fit, visible } from './screen.mjs';
@@ -36,6 +36,7 @@ ${c.bold('Teams')}
   The tiles at the top: the whole office, each team, and + new team. Click one (or F4 / shift+F4,
   alt+1..9) to switch to that terminal: you see that team's work, and what you type goes to the team.
   F5 or /team new          a new team in a few keys: name, how many, engine and model
+  F7, the × on its tile, or /team delete   delete a team; its people stay, or go too
   /view <team|office>      switch without the mouse (shift+drag selects text while the mouse is on)
 ${c.bold('Panels')}
   F2 or /people    who works here: engines, models, ideas, hire, let go
@@ -103,7 +104,7 @@ export async function startConsole(office) {
         `${c.bold('Letting Go Is Hard')} ${c.dim(office.version)}`,
         t ? `${c.cyan('▸')} ${c.bold(t.name)} ${c.dim(`${t.manager} leads ${t.workers.join(', ')}`)}` : `${c.cyan('▸')} ${c.bold('Office')} ${c.dim('everyone')}`,
         c.dim(t ? 'typing goes to the team' : '@name to talk · /help'),
-        c.dim(`click a tile · F4 · F5 new${hidden ? ` · ${hidden} more` : ''}`),
+        c.dim(`click a tile · F4 · F5 new · F7 delete${hidden ? ` · ${hidden} more` : ''}`),
       ];
     },
   });
@@ -165,6 +166,7 @@ export async function startConsole(office) {
     if (!press || (button & 3) !== 0) return;
     const key = band.hit(x, y);
     if (key === undefined) return;
+    if (band.closeAt(x, y)) return openDeleteTeam(key);
     if (key === 'new') return openNewTeam();
     void setView(key);
   }
@@ -230,6 +232,8 @@ export async function startConsole(office) {
     agents: () => state.agents,
     teams: () => state.teams,
     view: (name) => void setView(name),
+    /** Off a team's terminal (it's about to go), if that's the one being shown. */
+    leave: (name) => (view === name ? setView(null) : undefined),
     get engines() {
       return engines;
     },
@@ -354,6 +358,7 @@ export async function startConsole(office) {
       if (key?.name === 'f3') return openSkills();
       if (key?.name === 'f4') return void step(key.shift ? -1 : 1);
       if (key?.name === 'f5') return openNewTeam();
+      if (key?.name === 'f7') return openDeleteTeam();
       if (key?.name === 'f6') return openSettings();
       // alt+1..9: that tile
       if (key?.meta && /^[1-9]$/.test(key.name ?? str ?? '')) return void pick(Number(key.name ?? str) - 1);
@@ -384,6 +389,17 @@ export async function startConsole(office) {
   function openNewTeam(name) {
     void loadEngines().then(() => screen.refresh());
     open(newTeamPanel(ui, name));
+  }
+
+  /** Delete a team: the one named (or the start of its name), or the one being shown, or the first. */
+  function openDeleteTeam(name) {
+    if (!state.teams.length) return print(c.dim('There’s no team to delete. F5 makes one.'));
+    const key = String(name ?? view ?? '').toLowerCase();
+    const t = key ? state.teams.find((x) => x.name.toLowerCase() === key) ?? state.teams.find((x) => x.name.toLowerCase().startsWith(key)) : state.teams[0];
+    if (!t) throw new Said(`No team called “${name}” (there’s ${state.teams.map((x) => x.name).join(', ')}).`);
+    // a click can come while another panel is open: that one closes first
+    if (screen.panel) ui.close();
+    open(deleteTeamPanel(ui, t.name));
   }
 
   /** The last lines of everyone in a terminal (a team, or the whole office), oldest first, as the stream has them. */
@@ -542,6 +558,8 @@ export async function startConsole(office) {
           if (!LGIH.includes(cmd)) throw new Said(`No command /${cmd}: /help says what there is.`);
           // a new team with nothing said about it: the panel asks
           if (cmd === 'team' && ['new', 'create'].includes(rest[0]) && !rest.some((r) => r.startsWith('--'))) return openNewTeam(rest.slice(1).join(' '));
+          // deleting one: the panel asks whether its people stay
+          if (cmd === 'team' && ['delete', 'remove', 'rm'].includes(rest[0]) && !rest.some((r) => r.startsWith('--'))) return openDeleteTeam(rest.slice(1).join(' ').replace(/^@/, '') || undefined);
           const { words: w, flags } = parse(rest);
           return run(office, cmd, w, flags, print);
         }

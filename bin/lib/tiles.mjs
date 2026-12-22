@@ -2,7 +2,7 @@
 // right a tile for the whole office, one for each team (its last couple of
 // lines and how it's doing), and one to make a new team. Clicking a tile (or
 // F4, Alt+1..9) switches the console to that terminal; the last one opens the
-// new-team panel.
+// new-team panel, and the × in a team's corner deletes it.
 import { c } from './render.mjs';
 import { fit, pad, visible } from './screen.mjs';
 
@@ -23,6 +23,8 @@ const TILE_MAX = 28;
 export function createBand({ tiles, current, left }) {
   /** Where each tile was last drawn, to tell what a click hit: [{ x0, x1, key }] in columns from 1. */
   let hits = [];
+  /** A team's tile has its × here: this many columns in from the right edge count as on it. */
+  const CLOSE = 3;
   /** How many tiles were left out (too many for the width). */
   let hidden = 0;
 
@@ -42,7 +44,10 @@ export function createBand({ tiles, current, left }) {
     // the one being shown has a heavy border: it stands out without colours too
     const [tl, tr, bl, br, h, v] = here ? ['┏', '┓', '┗', '┛', '━', '┃'] : ['╭', '╮', '╰', '╯', '─', '│'];
     const name = fit(here ? c.bold(t.title) : t.title, inner - 4);
-    const top = `${paint(`${tl}${h} `)}${name}${paint(` ${h.repeat(Math.max(0, inner - 3 - visible(name)))}${tr}`)}`;
+    const line = Math.max(0, inner - 3 - visible(name));
+    // a team can be deleted from its tile: a × in the corner (the office can't)
+    const end = t.key && line ? `${paint(` ${h.repeat(line - 1)}`)}${c.red('×')}${paint(tr)}` : paint(` ${h.repeat(line)}${tr}`);
+    const top = `${paint(`${tl}${h} `)}${name}${end}`;
     const row = (s) => `${paint(v)}${pad(fit(s ?? '', inner - 1), inner - 1)} ${paint(v)}`;
     const status = fit(t.status, inner - 4);
     const bottom = `${paint(`${bl}${h} `)}${status}${paint(` ${h.repeat(Math.max(0, inner - 3 - visible(status)))}${br}`)}`;
@@ -79,6 +84,12 @@ export function createBand({ tiles, current, left }) {
     hit(x, y) {
       if (y < 1 || y > BAND_ROWS) return undefined;
       return hits.find((h) => x >= h.x0 && x <= h.x1)?.key;
+    },
+    /** The team whose × is at a click, or undefined. */
+    closeAt(x, y) {
+      if (y !== 1) return undefined;
+      const t = hits.find((h) => x > h.x1 - CLOSE && x <= h.x1);
+      return t?.key && t.key !== 'new' ? t.key : undefined;
     },
   };
 }
