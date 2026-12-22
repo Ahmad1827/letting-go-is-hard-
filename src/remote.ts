@@ -6,8 +6,9 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
-import { accountsOf, cancelSignIn, onSignInLine, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import { accountsOf, cancelSignIn, onSignInLine, QUICK, refreshedText, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
 import { actOn, pageOf, Said as DeskSaid, setOn } from './settingsdesk';
+import { refreshClaude } from './claudemodels';
 import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
 import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
@@ -404,6 +405,11 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     const r = await quickAdd(settings, runner);
     if (!r.ok) return { ok: false, why: r.why, text: r.text };
     return { ok: true, added: r.added, engine: r.engine.name, models: r.engine.models.filter((m) => m.id).map((m) => m.label) };
+  },
+  /** Claude's models again, as Claude Code lists them now. */
+  async 'engines.refresh'() {
+    const r = await refreshClaude();
+    return { ok: !!r.models.size, added: r.added, text: refreshedText(r) };
   },
   /** Its own sign-in (a browser page opens on this computer); then add it again. */
   async 'engines.signin'(p) {

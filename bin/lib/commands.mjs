@@ -40,6 +40,7 @@ ${c.bold('People')}
                                    (everyone's, without a name)
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
+  lgih engines refresh             Claude's models, as Claude Code lists them now (also done by itself)
   lgih engines add gpt|gemini      GPT (Codex) or Gemini (Antigravity), signed in on this computer, with every model
                                    (--code: sign Codex in with a code, from any browser)
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
@@ -246,6 +247,11 @@ export async function run(office, cmd, rest, flags, print = console.log) {
       return out(flags, s.teams, s.teams.length ? s.teams.map((t) => `${c.bold(t.name)}: ${who(t.manager)} leads ${t.workers.map(who).join(', ')}`).join('\n') : c.dim('No teams. lgih team new <name> --manager <agent> --workers <a,b>'));
     }
     case 'engines': {
+      if (rest[0] === 'refresh') {
+        const r = await call('engines.refresh');
+        if (!r.ok) throw new Said(r.text);
+        return out(flags, r, c.green(r.text));
+      }
       if (rest[0] === 'add') {
         const which = String(rest[1] ?? '').toLowerCase();
         const runner = /^(gpt|codex|openai|chatgpt)$/.test(which) ? 'codex' : /^(gemini|antigravity|agy|google)$/.test(which) ? 'antigravity' : null;

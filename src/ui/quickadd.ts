@@ -133,6 +133,43 @@ export async function quickAdd(live: Settings, runner: QuickRunner, engines: Eng
   return { ok: true, engine: eng, added: !had, listed: r.models };
 }
 
+/** An engine that runs Claude itself: Claude Code, on this computer's login or another account (not another provider or harness). */
+export const isClaude = (e: EngineConfig) => !e.runner && !e.provider;
+
+/** What asking came to: the models each engine has now, the ones that weren't there before, and what went wrong. */
+export interface Refreshed { models: Map<string, EngineModel[]>; added: string[]; error?: string }
+
+/** Asks Claude Code (each account's, or the one engine given) which models it offers. Costs no tokens. Nothing is saved. */
+export async function claudeModels(engines: EngineConfig[]): Promise<Refreshed> {
+  const b = bridge();
+  const out: Refreshed = { models: new Map(), added: [] };
+  if (!b) return { ...out, error: 'Only in the desktop app.' };
+  await Promise.all(
+    engines.filter(isClaude).map(async (e) => {
+      const r = await b.models(e).catch((x: Error) => ({ error: x.message, models: undefined }));
+      if (!r.models?.length) return void (out.error ??= `${e.name}: ${r.error ?? 'it listed no models'}`);
+      const had = new Set(e.models.map((m) => m.id));
+      for (const m of r.models) if (!had.has(m.id) && !out.added.includes(m.label)) out.added.push(m.label);
+      out.models.set(e.id, [e.models.find((m) => !m.id) ?? { id: '', label: 'Claude Code default' }, ...r.models.map((m) => ({ id: m.id, label: m.label }))]);
+    }),
+  );
+  return out;
+}
+
+/** The settings with those models in; null when nothing changes. */
+export function withModels(s: Settings, models: Refreshed['models']): Settings | null {
+  const next = structuredClone(s);
+  for (const e of next.engines) if (isClaude(e)) e.models = models.get(e.id) ?? e.models;
+  return JSON.stringify(next.engines) === JSON.stringify(s.engines) ? null : next;
+}
+
+/** What a refresh came to, in a line. */
+export function refreshedText(r: Refreshed) {
+  if (!r.models.size) return `Couldn’t list Claude’s models: ${r.error ?? 'no answer'}`;
+  const newest = r.added.length ? `new: ${r.added.join(', ')}` : 'nothing new';
+  return `✓ Claude’s models are up to date, ${newest}.${r.error ? ` (${r.error})` : ''}`;
+}
+
 /** Runs the harness's own login (a browser page opens; `device`: Codex's code instead): { ok, error }. */
 export async function quickSignIn(engines: EngineConfig[], runner: QuickRunner, device = false): Promise<{ ok: boolean; error?: string }> {
   const b = bridge();

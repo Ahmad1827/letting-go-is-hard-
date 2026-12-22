@@ -7,7 +7,7 @@ import { OWNER } from '../owner';
 import { byId, el } from './dom';
 import { DOT, labelOf, termButton, type AgentView } from './hud';
 import { briefForm, handoffBridge } from './paste';
-import { accountsOf, accountText, applyTiers, cancelSignIn, engineLine, loginAccounts, HARNESSES, onSignInLine, quickAdd as addOnPlan, quickSignIn, type Account } from './quickadd';
+import { accountsOf, accountText, applyTiers, cancelSignIn, claudeModels, engineLine, refreshedText, loginAccounts, HARNESSES, onSignInLine, quickAdd as addOnPlan, quickSignIn, type Account } from './quickadd';
 
 /**
  * The bigger windows: Settings (AI engines and how agents behave) and the
@@ -553,7 +553,27 @@ function initSettings() {
       quickStatus.replaceChildren(`✓ ${label} ${r.added ? 'is added' : 'is up to date'}: ${names}${models.length > 4 ? ` and ${models.length - 4} more` : ''}. Pick it for anyone (their model), or per seat in a new team (F5 in lgih).`);
     };
     const quickRow = el('div', 'buttons');
-    quickRow.append(quick('codex', 'GPT (Codex)'), quick('antigravity', 'Gemini (Antigravity)'));
+    const claudeQuick = el('button', 'quick-add', '↻ Claude’s models');
+    claudeQuick.type = 'button';
+    claudeQuick.title = 'Asks Claude Code which models it offers. No tokens used; the office also does it by itself when it opens.';
+    claudeQuick.onclick = async () => {
+      claudeQuick.disabled = true;
+      quickStatus.className = 'hint';
+      quickStatus.replaceChildren('Asking Claude Code for its models…');
+      const r = await claudeModels(draft.engines);
+      claudeQuick.disabled = false;
+      const put = (s: Settings) => s.engines.forEach((e) => (e.models = structuredClone(r.models.get(e.id) ?? e.models)));
+      put(draft);
+      // kept at once, like the + buttons; the rest of what's being edited waits for Save
+      const saved = structuredClone(settings);
+      put(saved);
+      if (r.models.size) bus.emit('settings:save', saved);
+      renderEngines();
+      renderDefaults();
+      quickStatus.className = r.models.size ? 'hint ok' : 'hint error';
+      quickStatus.replaceChildren(refreshedText(r));
+    };
+    quickRow.append(claudeQuick, quick('codex', 'GPT (Codex)'), quick('antigravity', 'Gemini (Antigravity)'));
 
     // defaults for new hires
     const defEngine = el('select');
