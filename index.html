@@ -26,6 +26,7 @@
         <button class="tab" id="tab-music" data-panel="music" title="Music"><i data-icon="music"></i></button>
         <span class="dock-sep"></span>
         <button class="tab" id="view-toggle" title="Terminal view: every agent and group as a terminal (T)"><i data-icon="terms"></i></button>
+        <button class="tab" id="chalk-toggle" title="Blackboard: everyone laid out to drag, group and message (B)"><i data-icon="chalk"></i></button>
         <button class="tab" id="board-open" title="Work Board: everyone and what they're working on"><i data-icon="board"></i></button>
         <button class="tab" id="settings-open" title="Settings"><i data-icon="settings"></i></button>
         <button class="tab" id="power" title="Close the office"><i data-icon="power"></i></button>
@@ -50,6 +51,18 @@
         <aside id="deck-side" aria-label="Teams and people: drag one onto a shell"></aside>
       </div>
       <footer id="deck-status"><span id="deck-status-left"></span><span id="deck-status-right"></span></footer>
+    </section>
+
+    <section id="chalk" aria-label="Blackboard" hidden>
+      <div id="chalk-view">
+        <div id="chalk-world"></div>
+        <div id="chalk-marquee" hidden></div>
+      </div>
+      <div id="chalk-empty" hidden><b>A clean board</b><span>Right-click anywhere to add an agent</span></div>
+      <div id="chalk-tools" role="toolbar" aria-label="Blackboard"></div>
+      <div id="chalk-pick" hidden></div>
+      <div id="chalk-toast" role="status" hidden></div>
+      <aside id="chalk-chat" hidden></aside>
     </section>
 
     <div id="windows">

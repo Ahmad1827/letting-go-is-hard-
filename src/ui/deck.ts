@@ -499,6 +499,7 @@ function renderStatus() {
 
 function setOn(next: boolean) {
   on = next;
+  if (on) bus.emit('view', 'terminals');
   try {
     localStorage.setItem(KEY, on ? 'terminals' : 'office');
   } catch {
@@ -598,6 +599,8 @@ export function initDeck() {
   themeBtn.onclick = () => bus.emit('theme', THEMES[(THEMES.indexOf(savedTheme()) + 1) % THEMES.length]);
   bus.on('theme', (t: TermTheme) => showTheme(t));
   bus.on('deck:out', () => zoom(null));
+  // the blackboard takes the terminals' place
+  bus.on('view', (v: string) => v !== 'terminals' && on && setOn(false));
   // after everyone else has heard: a new group's terminal must already know the group, or it closes itself
   bus.on('agents', (views: AgentView[]) => {
     agents = views;
