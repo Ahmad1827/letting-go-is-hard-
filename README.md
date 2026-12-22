@@ -364,6 +364,21 @@ agent of their own) sits between Claude Code and the provider, translating Anthr
 both ways, so every tool, permission, skill and worktree works the same. Web search goes through
 OpenRouter's own search; other providers say there is none rather than making results up.
 
+**Blackboard** (the easel icon in the top bar, or **B**): everyone as a card on one big board, to
+lay out however you like. They're the same people as in the office.
+
+- **Right-click** empty board to add an agent right there, on the default model or one you pick.
+- **Click** a card to chat with them in speech bubbles; questions, permissions and pitches are
+  answered in the chat, and `>_` opens the full terminal. A red dot means they said something new.
+- **Shift-click** several (or shift-drag a box around them), then *Group them* (**G**) or message
+  them all at once.
+- A **group** is a dashed circle with a chat of its own: a message there goes to everyone in it, and
+  each is told who else heard it. Start with a name (*Dana, ...*) to reach just that one. Drag a card
+  onto a group to add it, or well clear to take it out. Right-click the group to add an agent
+  to it, rename it, or make it a team.
+- A **team** has a solid line, and its lead splits the work up, as everywhere else.
+- Drag the board to move around, scroll to zoom. *Tidy up* lines everyone up. The layout is kept.
+
 **Work Board:** click the corkboard in Ahmad's office (or *Board* on the right) to see everyone, grouped by team, with where they are in the cycle, what they're
 doing, the project and branch, and how long they've been at it.
 
@@ -625,6 +640,8 @@ hang. When the app runs on Windows, use lgih from a Windows terminal (WSL can't 
 - `src/ui/panels.ts`: the tab rail, sliding panels and pixel icons.
 - `src/ui/windows.ts`: Settings and the Work Board.
 - `src/ui/deck.ts`, `src/ui/shell.ts`, `electron/shell.mjs`: the terminal view and its shells, which outlive the app.
+- `src/ui/chalk.ts`, `src/ui/chalkchat.ts`: the blackboard and its chat.
+- `scripts/chalk-check.mjs`: works the blackboard with a real mouse and keyboard on simulated staff (`npm run build`, then `npx electron scripts/chalk-check.mjs`).
 - `src/agents/pace.ts`: the *Pace & usage* presets.
 - `src/agents/pacer.ts`: the pacer: the plan's windows and the spending cap, each holding only its own agents.
 - `src/agents/pools.ts`: who pays for an engine's work (the same rule as `electron/settings.mjs`).
