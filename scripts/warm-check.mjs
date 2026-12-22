@@ -210,6 +210,7 @@ console.log('Which calls are kept:');
 
 console.log('Prices:');
 check(Math.abs(priceRefresh('claude-opus-5-5', { cache_read_input_tokens: 100_000, output_tokens: 1 }) - (100_000 * 4 * 0.05 + 20) / 1e6) < 1e-12, 'Opus 5.5 reads at 0.05x');
+check(priceRefresh('claude-opus-5-6', { cache_read_input_tokens: 1e6 }) === 0.2 && priceRefresh('claude-sonnet-5-6', { cache_read_input_tokens: 1e6 }) === 0.1, 'Opus 5.6 and Sonnet 5.6 have their own prices');
 check(Math.abs(priceRefresh('claude-sonnet-5-5[1m]', { cache_read_input_tokens: 1000, cache_creation_input_tokens: 10 }) - (1000 * 2 * 0.05 + 10 * 4) / 1e6) < 1e-12, 'writing again is 2x, [1m] is the same model');
 check(Math.abs(priceRefresh('claude-opus-5', { cache_read_input_tokens: 1000 }) - 1000 * 5 * 0.1 / 1e6) < 1e-12, 'Opus 5 isn\'t taken for Opus 5.5');
 check(priceRefresh('gpt-5', {}) === undefined, 'no price for a model it doesn\'t know');
