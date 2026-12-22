@@ -303,7 +303,7 @@ export class Sim implements Crew {
       const run = this.runs.get(m);
       if (!run) continue;
       run.team = null;
-      this.note(m, `${team.name} was disbanded`);
+      this.note(m, `${team.name} was deleted`);
       this.research(m);
     }
     this.pushTeams();

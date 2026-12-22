@@ -306,11 +306,18 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     bus.emit('team:create', { name, manager: manager.id, workers: workers.map((w) => w.id), task: p.task ? withProject(String(p.task), p.project) : undefined });
     return { team: name, manager: manager.name, workers: workers.map((w) => w.name) };
   },
-  'team.disband'(p) {
+  /**
+   * Delete a team. Its people stay, on their own again; with `people` they're
+   * let go too, and the commands to pick their conversations up come back,
+   * since the office forgets them.
+   */
+  async 'team.delete'(p) {
     const t = teamOf(p.team);
     if (!t) throw new Refused(`No team called “${p.team}”.`);
-    bus.emit('team:disband', t.id);
-    return { team: t.name };
+    const members = agents.filter((a) => a.id === t.manager || t.workers.includes(a.id));
+    const left = p.people ? await Promise.all(members.map(async (a) => ({ agent: a.id, name: a.name, ...(await resumeOf(a)) }))) : [];
+    bus.emit('team:delete', { id: t.id, people: !!p.people });
+    return { team: t.name, stayed: p.people ? [] : members.map((a) => a.name), left };
   },
   'team.join'(p) {
     const a = agentOf(p.agent);

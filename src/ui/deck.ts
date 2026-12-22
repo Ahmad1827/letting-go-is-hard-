@@ -3,6 +3,7 @@ import type { Limits } from '../agents/crew';
 import type { AgentActivity, Team } from '../agents/types';
 import { byId, el } from './dom';
 import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
+import { deleteTeamMenu, menuButton, popMenu } from './menu';
 import { NAMES, panels, type PanelName } from './panels';
 import { savedTheme, THEMES, type TermTheme } from './pixels';
 import { closeShell, mountShell, nameOf, newShellId, runningShells, shellFor } from './shell';
@@ -16,7 +17,7 @@ import { onDropTo } from './paste';
  * The office sits down the side: every team and everyone in it. Drag one onto
  * a shell (or its tab) and their terminal opens in that shell and stays there;
  * a click puts them in the shell you're in. Right-click one to fire them, or
- * disband the team.
+ * delete the team.
  *
  * Click a shell to zoom in and work in it; Esc, the ⊖ button or Ctrl + scroll
  * down zooms back out. The tabs along the top jump straight to any of them.
@@ -373,28 +374,6 @@ function tab(key: string | null, label: string, dot?: string, title?: string) {
   return b;
 }
 
-/** A small menu at the mouse; closes on a click elsewhere or Esc. */
-function popMenu(items: HTMLElement[], x: number, y: number) {
-  document.getElementById('deck-menu')?.remove();
-  const menu = el('div', 'deck-menu');
-  menu.id = 'deck-menu';
-  menu.setAttribute('role', 'menu');
-  menu.append(...items);
-  document.body.append(menu);
-  const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x, innerWidth - r.width - 4)}px`;
-  menu.style.top = `${Math.min(y, innerHeight - r.height - 4)}px`;
-  const away = (e: Event) => {
-    if (e instanceof KeyboardEvent ? e.key !== 'Escape' : menu.contains(e.target as Node)) return;
-    menu.remove();
-    window.removeEventListener('pointerdown', away, true);
-    window.removeEventListener('keydown', away, true);
-  };
-  window.addEventListener('pointerdown', away, true);
-  window.addEventListener('keydown', away, true);
-  return menu;
-}
-
 /** A menu item that asks once ("Sure?") before it acts. */
 function sureButton(label: string, title: string, act: () => void) {
   const b = el('button', 'danger', label);
@@ -406,15 +385,6 @@ function sureButton(label: string, title: string, act: () => void) {
       b.textContent = `Sure? ${label}`;
       return;
     }
-    document.getElementById('deck-menu')?.remove();
-    act();
-  };
-  return b;
-}
-
-function menuButton(label: string, act: () => void) {
-  const b = el('button', undefined, label);
-  b.onclick = () => {
     document.getElementById('deck-menu')?.remove();
     act();
   };
@@ -435,10 +405,13 @@ function whoMenu(who: string, x: number, y: number) {
   const name = nameOf(who) ?? '';
   const person = who.startsWith('a:');
   const id = who.slice(2);
+  const team = teams.find((t) => t.id === id);
   popMenu([
     menuButton('Open in a shell', () => place(who)),
     menuButton('Open in a new shell', () => putIn(newShell(), who)),
-    sureButton(person ? `Fire ${name}` : `Disband ${name}`, person ? `${name} stops, packs up and leaves. Their branches stay.` : 'Everyone goes back to working on their own.', () => bus.emit(person ? 'agent:fire' : 'team:disband', id)),
+person
+      ? sureButton(`Fire ${name}`, `${name} stops, packs up and leaves. Their branches stay.`, () => bus.emit('agent:fire', id))
+      : menuButton(`Delete ${name}…`, () => team && deleteTeamMenu(team, x, y)),
   ], x, y);
 }
 
@@ -457,6 +430,17 @@ function whoItem(who: string, label: string, dot: string | undefined, detail: st
   if (needs(who)) b.append(el('b', 'flag', '!'));
   const at = wanted().find((id) => shellFor(id).viewing === who);
   if (at) b.append(el('span', 'side-at', `in ${wanted().indexOf(at) + 1}`));
+  const team = who.startsWith('t:') ? teams.find((t) => `t:${t.id}` === who) : undefined;
+  if (team) {
+    // (a span: a button can't sit inside a button)
+    const x = el('span', 'side-del', '✕');
+    x.title = `Delete ${team.name}`;
+    x.onclick = (e) => {
+      e.stopPropagation();
+      deleteTeamMenu(team, e.clientX, e.clientY);
+    };
+    b.append(x);
+  }
   b.title = `${detail}\nDrag onto a shell to open their terminal there · click: open · right-click: more`;
   b.addEventListener('dragstart', (e) => {
     e.dataTransfer?.setData(WHO, who);
