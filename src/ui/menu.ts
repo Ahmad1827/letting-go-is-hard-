@@ -34,6 +34,23 @@ export function menuButton(label: string, act: () => void) {
   return b;
 }
 
+/** A menu item that asks once ("Sure?") before it acts. */
+export function sureButton(label: string, title: string, act: () => void) {
+  const b = el('button', 'danger', label);
+  b.title = title;
+  let sure = false;
+  b.onclick = () => {
+    if (!sure) {
+      sure = true;
+      b.textContent = `Sure? ${label}`;
+      return;
+    }
+    document.getElementById('deck-menu')?.remove();
+    act();
+  };
+  return b;
+}
+
 /** The two ways to delete a team: its people stay, or they go too. Picking one does it. */
 export function deleteTeamMenu(team: Team, x: number, y: number) {
   const n = 1 + team.workers.length;

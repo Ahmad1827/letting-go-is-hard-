@@ -3,7 +3,7 @@ import type { Limits } from '../agents/crew';
 import type { AgentActivity, Team } from '../agents/types';
 import { byId, el } from './dom';
 import { DOT, labelOf, type AgentView, type ApprovalView } from './hud';
-import { deleteTeamMenu, menuButton, popMenu } from './menu';
+import { deleteTeamMenu, menuButton, popMenu, sureButton } from './menu';
 import { NAMES, panels, type PanelName } from './panels';
 import { savedTheme, THEMES, type TermTheme } from './pixels';
 import { closeShell, mountShell, nameOf, newShellId, runningShells, shellFor } from './shell';
@@ -371,23 +371,6 @@ function tab(key: string | null, label: string, dot?: string, title?: string) {
       shellMenu(key, e.clientX, e.clientY);
     };
   }
-  return b;
-}
-
-/** A menu item that asks once ("Sure?") before it acts. */
-function sureButton(label: string, title: string, act: () => void) {
-  const b = el('button', 'danger', label);
-  b.title = title;
-  let sure = false;
-  b.onclick = () => {
-    if (!sure) {
-      sure = true;
-      b.textContent = `Sure? ${label}`;
-      return;
-    }
-    document.getElementById('deck-menu')?.remove();
-    act();
-  };
   return b;
 }
 
