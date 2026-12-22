@@ -169,14 +169,16 @@ export interface Crew {
   sayTeam(teamId: string, text: string, pictures?: Picture[], only?: string[]): void;
 }
 
-/** Claude Code's models, for the built-in engine. */
+/** Claude Code's models, for the built-in engine in a plain browser (the app's own list: electron/claude-models.mjs). */
 export const CLAUDE_MODELS = [
   { id: '', label: 'Claude Code default' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1' },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-opus-5', label: 'Opus 5' },
   { id: 'claude-opus-4-8', label: 'Opus 4.8' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
   { id: 'claude-sonnet-5', label: 'Sonnet 5' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },

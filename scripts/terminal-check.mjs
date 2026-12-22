@@ -220,6 +220,19 @@ const METHODS = {
     emit('teams', office.teams);
     return { team: name, manager, workers };
   },
+  'team.delete': ({ team, people }) => {
+    const t = office.teams.find((x) => x.name.toLowerCase() === String(team).toLowerCase());
+    if (!t) throw new Error(`No team called “${team}”.`);
+    heard.push({ deleted: t.name, people });
+    const names = [t.manager, ...t.workers];
+    office.teams = office.teams.filter((x) => x !== t);
+    if (people) office.agents = office.agents.filter((a) => !names.includes(a.name));
+    else for (const a of office.agents) if (a.team === t.name) a.team = null;
+    emit('agents', office.agents);
+    emit('teams', office.teams);
+    return { team: t.name, stayed: people ? [] : names, left: people ? names.map((name) => ({ name, command: `claude --resume ${name}` })) : [] };
+  },
+  'engines.refresh': () => ({ ok: true, added: ['Opus 5.6'], text: '✓ Claude’s models are up to date, new: Opus 5.6.' }),
   resume: () => [],
 };
 
@@ -442,6 +455,8 @@ check(/Office/.test(rows[0]) && /Backend/.test(rows[0]) && /new team/.test(rows[
 const col = (row, text) => visible(row.slice(0, row.indexOf(text))) + 1;
 check(band.hit(col(rows[0], 'Backend'), 2) === 'Backend' && band.hit(col(rows[1], 'new team'), 3) === 'new' && band.hit(col(rows[0], 'Office'), 1) === null, 'a click lands on the tile under it');
 check(band.hit(2, 2) === undefined && band.hit(col(rows[0], 'Backend'), 5) === undefined, 'a click beside or below the tiles is nobody’s');
+const cross = col(rows[0], '×');
+check(band.closeAt(cross, 1) === 'Backend' && band.closeAt(cross, 2) === undefined && band.closeAt(col(rows[0], 'Backend'), 1) === undefined && rows[0].split('×').length === 2, 'a team’s tile has a × in its corner that deletes it; the office’s has none');
 current = 'Backend';
 check(/┏━ (\x1b\[[\d;]*m)*Backend/.test(band.lines(120)[0]) && !/┏/.test(band.lines(120)[0].slice(0, band.lines(120)[0].indexOf('Office'))), 'the one being shown stands out (a heavy border)');
 const narrow = band.lines(64);
@@ -589,6 +604,24 @@ check(two.lines(120).filter((l) => /Lead|Worker \d/.test(l)).length === 2, 'x ta
   check(r.code === 0 && hiredNow.join(' ') === 'claude/claude-opus-5-5 claude/claude-sonnet-5-5 codex/gpt-5.5' && heard.some((h) => h.team === 'Mixed' && h.workers.length === 2), 'lgih team new Mixed --seats opus,sonnet,codex/gpt-5.5 hires each on its model and makes the team');
   office.teams = office.teams.filter((x) => x.name !== 'Mixed');
   for (const a of office.agents) if (a.team === 'Mixed') a.team = null;
+  office.agents.push(agent('zoe', 'Zoe', { team: 'Tmp' }), agent('yan', 'Yan', { team: 'Tmp' }));
+  office.teams = [...office.teams, { id: 'tmp', name: 'Tmp', manager: 'Zoe', workers: ['Yan'], task: null }];
+  const { deleteTeamPanel } = await import('../bin/lib/panels.mjs');
+  const said = [];
+  const delUi = { ...teamUi, agents: () => office.agents, teams: () => office.teams, print: (t) => said.push(t), leave: (x) => void said.push(`left ${x}`), office: { call: async (m, p) => METHODS[m](p) } };
+  const beforeDel = heard.length;
+  const esc = deleteTeamPanel(delUi, 'Tmp');
+  check(/Delete .*Tmp/.test(esc.lines(120)[0]) && /›.*keep its people/.test(esc.lines(120)[2]), 'the delete panel names the team, and starts on keeping its people');
+  esc.key(undefined, { name: 'escape' });
+  check(heard.length === beforeDel && office.teams.some((x) => x.name === 'Tmp'), 'Esc leaves it as it is');
+  deleteTeamPanel(delUi, 'Tmp').key(undefined, { name: 'return' });
+  await new Promise((r) => setTimeout(r, 20));
+  check(!office.teams.some((x) => x.name === 'Tmp') && office.agents.some((a) => a.name === 'Zoe') && said[0] === 'left Tmp' && /Tmp.* is deleted/.test(said[1]), 'Enter deletes it, back on the office’s terminal, and its people stay');
+  office.teams = [...office.teams, { id: 'tmp', name: 'Tmp', manager: 'Zoe', workers: ['Yan'], task: null }];
+  const del = await lgih('team', 'delete', '--people', 'tmp');
+  check(del.code === 0 && heard.at(-1).people === true && !office.agents.some((a) => a.name === 'Zoe') && /claude --resume Zoe/.test(del.out), 'lgih team delete --people lets them go too, and says how to resume each');
+  const fresh = await lgih('engines', 'refresh');
+  check(fresh.code === 0 && /new: Opus 5\.6/.test(fresh.out), 'lgih engines refresh says which Claude models are new');
   const listed = await lgih('engines');
   check(/Claude Code \(new hires\) me@example\.com/.test(listed.out), 'lgih engines shows the email each engine is signed in with');
   const beforeAdd = heard.length;

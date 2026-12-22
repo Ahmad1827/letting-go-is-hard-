@@ -233,7 +233,7 @@ export class Shell {
     this.focus();
   }
 
-  /** Their terminal closed itself (fired, team disbanded): back to the shell. */
+  /** Their terminal closed itself (fired, team deleted): back to the shell. */
   check() {
     if (this.attached && !this.attached.term.alive) return this.detach();
     // the office wasn't loaded yet when it caught up: show them now

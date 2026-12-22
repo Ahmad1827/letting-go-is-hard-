@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, engineIn } from './agents/crew';
 import { knobsFor, paceOf, PLANS, STYLES, type Plan, type Style } from './agents/pace';
 import type { EngineConfig, ModelPrice, ProviderConfig, Settings } from './agents/types';
 import { savedTheme, THEME_LABEL, THEMES, type TermTheme } from './ui/pixels';
-import { accountsOf, accountText, applyTiers, cancelSignIn, engineLine, loginAccounts, HARNESSES, QUICK, quickAdd, type Account, type Listed, type QuickRunner } from './ui/quickadd';
+import { accountsOf, accountText, applyTiers, cancelSignIn, claudeModels, isClaude, refreshedText, withModels, engineLine, loginAccounts, HARNESSES, QUICK, quickAdd, type Account, type Listed, type QuickRunner } from './ui/quickadd';
 
 /** Something the terminal can't do, said the way it shows it. */
 export class Said extends Error {}
@@ -154,6 +154,7 @@ async function mainPage(s: Settings): Promise<Page> {
 
     { kind: 'head', label: 'AI engines' },
     ...s.engines.map((e): Row => ({ kind: 'open', key: `engine:${e.id}`, page: `engine:${e.id}`, label: `${engineLine(e, who[e.id])}${e.id === def.id ? '  (new hires)' : ''}`, hint: 'Enter: its login, key, models, test, remove…' })),
+    { kind: 'action', key: 'quick:claude', label: '↻ Claude: bring its models up to date', hint: 'Asks Claude Code which models it offers (no tokens used). The office also does it by itself when it opens, and every few hours.' },
     ...(Object.keys(QUICK) as QuickRunner[]).map((runner): Row => {
       const has = s.engines.some((e) => e.runner === runner && (e.auth ?? 'plan') === 'plan' && !e.ownLogin);
       return { kind: 'action', key: `quick:${runner}`, label: has ? `↻ ${QUICK[runner]}: bring its models up to date` : `+ ${QUICK[runner]}`, hint: 'The one signed in on this computer, on its plan, with every model it offers.' };
@@ -268,6 +269,7 @@ async function enginePage(s: Settings, id: string): Promise<Page> {
     rows.push({ kind: 'text', key: 'key', label: 'API key', value: '', secret: true, placeholder: info?.set ? `saved (ends ${info.ends}): type a new one to replace it` : 'paste your API key', hint: `Kept encrypted by the app, never shown again and never given to the agents.${url ? ` Get one: ${url}` : ''}` });
     if (info?.weak) rows.push({ kind: 'line', label: 'This computer has no keychain the app can use, so the key is only obscured on disk, not encrypted.', tone: 'warn' });
   }
+  if (isClaude(e)) rows.push({ kind: 'action', key: 'load', label: 'Refresh its models', hint: 'Asks Claude Code which models it offers on this login (no tokens used).' });
   if (e.runner || e.provider) {
     const known = knownOf(e);
     rows.push({ kind: 'action', key: 'load', label: listed.has(e.id) ? `Reload models (${listed.get(e.id)!.length} listed)` : 'Load models', hint: 'Asks for every model it offers, then pick one for each role below.' });
@@ -398,11 +400,19 @@ export async function setOn(s: Settings, page: string, key: string, value: unkno
 /** What an action did: a line to show, and the page to show next. */
 export interface Acted { ok: boolean; text: string; page?: string; settings?: Settings; signIn?: string }
 
+/** Claude Code asked for its models again, for these engines, and what's new kept. */
+async function refreshModels(s: Settings, engines: EngineConfig[], wait: (ms: number) => Promise<Settings | undefined>): Promise<Acted> {
+  const r = await claudeModels(engines);
+  const next = withModels(s, r.models);
+  return { ok: !!r.models.size, text: refreshedText(r), settings: next ? await save(next, wait) : s };
+}
+
 /** Something done on a page: add an engine, sign in, test, load models, remove, install lgih… */
 export async function actOn(s: Settings, page: string, key: string, value: unknown, wait: (ms: number) => Promise<Settings | undefined>): Promise<Acted> {
   const b = office();
   if (page === 'main' && key === 'signin.cancel') return { ok: await cancelSignIn(), text: 'Signing in is cancelled.' };
   if (page === 'main') {
+    if (key === 'quick:claude') return refreshModels(s, s.engines, wait);
     if (key.startsWith('quick:')) {
       const runner = key.slice(6) as QuickRunner;
       const got = wait(5000);
@@ -445,6 +455,7 @@ export async function actOn(s: Settings, page: string, key: string, value: unkno
     return r ? { ok: r.ok, text: r.ok ? `✓ OK: ${r.text}` : `Failed: ${r.text}` } : { ok: false, text: 'Only with the desktop app running.' };
   }
   if (key === 'load') {
+    if (isClaude(e)) return refreshModels(s, [e], wait);
     if (!b?.engines) return { ok: false, text: 'Only with the desktop app running.' };
     const r = await b.engines.models(e);
     if (r.error || !r.models) return { ok: false, text: `Couldn’t list them: ${r.error ?? 'no answer'}`, signIn: /sign|auth|log ?in|credential/i.test(r.error ?? '') && onPlan(e) ? 'signin' : undefined };

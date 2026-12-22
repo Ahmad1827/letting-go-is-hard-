@@ -4,20 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-/** Claude Code's models, as offered for the built-in engine. */
-const CLAUDE_MODELS = [
-  { id: '', label: 'Claude Code default' },
-  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
-  { id: 'claude-fable-5-1', label: 'Fable 5.1' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
-  { id: 'claude-opus-5', label: 'Opus 5' },
-  { id: 'claude-opus-4-8', label: 'Opus 4.8' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-  { id: 'claude-sonnet-5', label: 'Sonnet 5' },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
-  { id: 'claude-haiku-4-5', label: 'Haiku 4.5' },
-];
+import { CLAUDE_MODELS, mergeModels } from './claude-models.mjs';
 
 /**
  * An engine is a Claude Code-compatible command line: the binary, extra
@@ -54,7 +41,7 @@ const DEFAULTS = {
   quickEffort: 'medium',
   contextCap: 100_000,
   tellLimit: 6,
-  workerModel: 'claude-sonnet-5-5',
+  workerModel: 'claude-sonnet-5-6',
   leanAll: false,
   subagents: true,
   workMcp: true,
@@ -106,8 +93,8 @@ export async function loadSettings() {
     if (wsl) current.projectsRoot = wsl;
   }
   if (!current.engines.some((e) => e.id === BUILT_IN.id)) current.engines.unshift(BUILT_IN);
-  // Claude Code on Claude (this login or another account): this version's list of models, not the one saved with the settings, so new models come with updates
-  current.engines = current.engines.map((e) => (!e.runner && !e.provider ? { ...e, models: CLAUDE_MODELS } : e));
+  // Claude Code on Claude (this login or another account): the models saved with the settings (what Claude Code last listed) and the ones this version knows
+  current.engines = current.engines.map((e) => (!e.runner && !e.provider ? { ...e, models: mergeModels(e.models, CLAUDE_MODELS) } : e));
   return settings();
 }
 

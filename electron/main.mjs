@@ -16,6 +16,7 @@ import { startRemote } from './remote.mjs';
 import { cliStatus, connectTool, installCli, refreshCli, toolsStatus } from './terminal.mjs';
 import { createGateway } from './gateway/server.mjs';
 import { createWarm, priceRefresh } from './warm.mjs';
+import { askClaudeModels, mergeModels } from './claude-models.mjs';
 import { listModels, presetList, withPrices } from './gateway/providers.mjs';
 import { forgetKeys, keyInfo, keyOf, setKey } from './keys.mjs';
 import { askCodex } from './runners/codex.mjs';
@@ -154,6 +155,8 @@ ipcMain.handle('engine:models', async (_e, eng, key) => {
       const { models } = await ask(eng, agents.launchOf(eng), key || keyOf(eng.id), 'models');
       return { models: eng.auth === 'key' ? await withPrices({ vendor: eng.runner === 'codex' ? 'openai' : 'google' }, models) : models };
     }
+    // Claude Code lists its own, for whatever login (or key) the engine is on; what the engine had stays
+    if (!eng.provider) return { models: mergeModels(eng.models, await askClaudeModels(agents.launchOf(eng))).filter((m) => m.id) };
     const models = await listModels(eng.provider, key || keyOf(eng.id));
     return { models: await withPrices(eng.provider, models) };
   } catch (e) {

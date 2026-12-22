@@ -303,7 +303,12 @@ export class OfficeScene extends Phaser.Scene {
     });
     // files dropped on someone, or on their desk, go to them
     onOfficeDrop((x, y) => this.whoIsAt(x, y));
-    bus.on('team:disband', (id: string) => this.crew.disbandTeam(id));
+    // a team deleted: its people go back to working on their own, or (`people`) leave with it
+    bus.on('team:delete', ({ id, people }: { id: string; people?: boolean }) => {
+      const t = this.teamList.find((x) => x.id === id);
+      this.crew.disbandTeam(id);
+      if (t && people) for (const who of [...t.workers, t.manager]) this.fire(who);
+    });
     bus.on('team:join', ({ id, team, role }: { id: string; team: string; role: Role }) => this.crew.joinTeam(id, team, role));
     bus.on('team:leave', (id: string) => this.crew.leaveTeam(id));
     bus.on('autoapprove', (on: boolean) => {

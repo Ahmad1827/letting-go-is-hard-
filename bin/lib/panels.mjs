@@ -1,7 +1,7 @@
 // The console's panels, opened above the status bar and worked with the
 // keyboard: People (who works here, on what engine and model; hire, let go),
-// Skills (what one of them may use), New team and Settings. Each is {height(), lines(width), key()}.
-import { c, who } from './render.mjs';
+// Skills (what one of them may use), New team, Delete team and Settings. Each is {height(), lines(width), key()}.
+import { c, resumeLines, who } from './render.mjs';
 import { fit, pad } from './screen.mjs';
 
 const MAX_ROWS = 10;
@@ -398,6 +398,65 @@ export function newTeamPanel(ui, given = '') {
           }
         }
       } else if (field === whoRow() && (k === 'left' || k === 'right' || k === 'space')) freeFirst = !freeFirst;
+      ui.refresh();
+    },
+  };
+}
+
+/**
+ * Deleting a team (F7, the × on its tile, /team delete): Enter deletes it and
+ * keeps its people, ↓ Enter lets them go too, Esc leaves it all as it is.
+ * ←→ picks another team.
+ * `ui` is the console: {office, agents(), teams(), print, close, refresh, leave(name)}.
+ */
+export function deleteTeamPanel(ui, given) {
+  let name = given ?? ui.teams()[0]?.name;
+  let at = 0;
+  let going = false;
+  const team = () => ui.teams().find((t) => t.name === name);
+
+  async function go(people) {
+    going = true;
+    ui.close();
+    try {
+      // its terminal goes with it: back to the office's first, so what's said here stays on screen
+      await ui.leave(name);
+      const r = await ui.office.call('team.delete', { team: name, people });
+      const rest = people ? `${r.left.map((x) => who(x.name)).join(', ')} ${r.left.length === 1 ? 'is' : 'are'} packing up` : `${r.stayed.map(who).join(', ')} ${r.stayed.length === 1 ? 'is' : 'are'} still here, on their own`;
+      ui.print(`${c.green('✓')} ${c.bold(r.team)} is deleted. ${rest}.`);
+      const back = r.left.filter((x) => x.command);
+      if (back.length) ui.print(resumeLines(back));
+    } catch (e) {
+      ui.print(c.red(e.message));
+    }
+  }
+
+  return {
+    height: () => 5,
+    lines(w) {
+      const t = team();
+      if (!t) return [title('Delete a team'), c.dim('That team is gone already.'), '', '', keys(['esc', 'close'])];
+      const people = [t.manager, ...t.workers];
+      const busy = ui.agents().filter((a) => a.team === t.name && BUSY.has(a.activity)).length;
+      const many = ui.teams().length > 1;
+      const row = (i, text) => `${at === i ? c.cyan('›') : ' '} ${at === i ? c.bold(text) : text}`;
+      return [
+        `${c.bold('Delete')} ${c.bold(many ? `‹ ${t.name} ›` : t.name)}  ${c.dim(people.join(', '))}`,
+        busy ? c.yellow(`${busy} ${busy === 1 ? 'is' : 'are'} working: what they’re doing stops. Their branches stay.`) : c.dim('Their branches stay.'),
+        row(0, 'Delete the team, keep its people'),
+        row(1, `Delete the team and let ${people.length === 1 ? people[0] : people.length === 2 ? 'both people' : `all ${people.length} people`} go`),
+        keys(['enter', 'delete'], ['↑↓', 'which way'], ...(many ? [['←→', 'team']] : []), ['esc', 'keep it']),
+      ].map((l) => fit(l, w));
+    },
+    key(str, key = {}) {
+      const k = key.name;
+      if (k === 'escape' || (key.ctrl && k === 'c') || k === 'q' || k === 'f7') return ui.close();
+      if (going) return;
+      if (k === 'up' || k === 'down' || k === 'tab') at = 1 - at;
+      else if (k === 'left' || k === 'right') {
+        const all = ui.teams().map((t) => t.name);
+        if (all.length) name = all[(Math.max(0, all.indexOf(name)) + (k === 'left' ? -1 : 1) + all.length) % all.length];
+      } else if (k === 'return') return team() ? void go(at === 1) : ui.close();
       ui.refresh();
     },
   };

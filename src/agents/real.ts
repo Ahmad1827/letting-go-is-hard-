@@ -1262,7 +1262,7 @@ export class RealCrew implements Crew {
     s.model = model;
     s.wrongModel = undefined;
     if (s.alive && model) this.bridge.setModel(agentId, model);
-    this.note(agentId, `Model: ${model || (this.defaultModel(s) ? 'Sonnet 5.5 (the default for workers)' : 'Claude Code default')}${s.alive && !model ? ' (from the next task)' : ''}`);
+    this.note(agentId, `Model: ${model || (this.defaultModel(s) ? `${modelName(this.settings, s.engine, this.defaultModel(s)!)} (the default for workers)` : 'Claude Code default')}${s.alive && !model ? ' (from the next task)' : ''}`);
   }
 
   modelOf(agentId: string) {
@@ -1424,7 +1424,7 @@ export class RealCrew implements Crew {
       if (!s) return;
       this.reset(id);
       s.team = s.role = null;
-      this.note(id, `${team.name} was disbanded; back to working solo`);
+      this.note(id, `${team.name} was deleted; back to working solo`);
       // anyone on hold stays put; reopening them starts them solo
       if (s.held) s.held = 'research';
       // unless they've been put on another team in the meantime
@@ -1751,7 +1751,7 @@ export class RealCrew implements Crew {
       return;
     }
     if (role === 'manager' && team.job && team.manager !== agentId) {
-      this.note(agentId, `${team.name} is in the middle of "${team.job.idea.title}", so its manager stays ${this.nameOf(team.manager)} until that's done (or disband it)`);
+      this.note(agentId, `${team.name} is in the middle of "${team.job.idea.title}", so its manager stays ${this.nameOf(team.manager)} until that's done (or delete the team)`);
       return;
     }
     if (s.team !== teamId) this.removeFromTeam(agentId);

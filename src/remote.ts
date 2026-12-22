@@ -6,8 +6,9 @@ import { bus } from './bus';
 import { harnessName, poolOfEngine } from './agents/pools';
 import { readingOf, type Paced, type PaceReading } from './agents/pacer';
 import type { PacerMode } from './agents/pace';
-import { accountsOf, cancelSignIn, onSignInLine, QUICK, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
+import { accountsOf, cancelSignIn, onSignInLine, QUICK, refreshedText, quickAdd, quickSignIn, type QuickRunner } from './ui/quickadd';
 import { actOn, pageOf, Said as DeskSaid, setOn } from './settingsdesk';
+import { refreshClaude } from './claudemodels';
 import { OWNER } from './owner';
 import { LABEL, type AgentView, type ApprovalView, type PitchView } from './ui/hud';
 import type { Decision, Settings, SkillInfo, Team, TermEntry } from './agents/types';
@@ -305,11 +306,18 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     bus.emit('team:create', { name, manager: manager.id, workers: workers.map((w) => w.id), task: p.task ? withProject(String(p.task), p.project) : undefined });
     return { team: name, manager: manager.name, workers: workers.map((w) => w.name) };
   },
-  'team.disband'(p) {
+  /**
+   * Delete a team. Its people stay, on their own again; with `people` they're
+   * let go too, and the commands to pick their conversations up come back,
+   * since the office forgets them.
+   */
+  async 'team.delete'(p) {
     const t = teamOf(p.team);
     if (!t) throw new Refused(`No team called “${p.team}”.`);
-    bus.emit('team:disband', t.id);
-    return { team: t.name };
+    const members = agents.filter((a) => a.id === t.manager || t.workers.includes(a.id));
+    const left = p.people ? await Promise.all(members.map(async (a) => ({ agent: a.id, name: a.name, ...(await resumeOf(a)) }))) : [];
+    bus.emit('team:delete', { id: t.id, people: !!p.people });
+    return { team: t.name, stayed: p.people ? [] : members.map((a) => a.name), left };
   },
   'team.join'(p) {
     const a = agentOf(p.agent);
@@ -404,6 +412,11 @@ const METHODS: Record<string, (p: Params) => unknown> = {
     const r = await quickAdd(settings, runner);
     if (!r.ok) return { ok: false, why: r.why, text: r.text };
     return { ok: true, added: r.added, engine: r.engine.name, models: r.engine.models.filter((m) => m.id).map((m) => m.label) };
+  },
+  /** Claude's models again, as Claude Code lists them now. */
+  async 'engines.refresh'() {
+    const r = await refreshClaude();
+    return { ok: !!r.models.size, added: r.added, text: refreshedText(r) };
   },
   /** Its own sign-in (a browser page opens on this computer); then add it again. */
   async 'engines.signin'(p) {

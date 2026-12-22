@@ -8,6 +8,7 @@ import type { AgentActivity, AgentStatus, Ask, Decision, Idea, Role, Settings, S
 import { Lofi } from '../audio/lofi';
 import { OWNER } from '../owner';
 import { byId, el } from './dom';
+import { deleteTeamButton } from './menu';
 import { badge, initPanels, panels } from './panels';
 import { acceptPictures } from './paste';
 import { initDeck } from './deck';
@@ -865,15 +866,10 @@ export function initHud() {
     const inTeam = new Set<string>();
     for (const t of teams) {
       const head = el('li', 'team-head');
-      const disband = el('button', 'small', 'Disband');
-      disband.onclick = (e) => {
-        e.stopPropagation();
-        bus.emit('team:disband', t.id);
-      };
       head.title = `Open ${t.name}'s terminal: talk to the whole team`;
       head.onclick = () => bus.emit('term:team', t.id);
       const right = el('span', 'buttons');
-      right.append(termButton('term:team', t.id, head.title, ' Team'), disband);
+      right.append(termButton('term:team', t.id, head.title, ' Team'), deleteTeamButton(() => t));
       head.append(el('b', undefined, t.name), right);
       rows.push(head);
       for (const [id, role] of [[t.manager, 'manager'], ...t.workers.map((w) => [w, 'worker'])] as [string, Role][]) {

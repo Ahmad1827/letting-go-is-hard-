@@ -27,7 +27,8 @@ ${c.bold('Give work')}
   lgih hire [--engine <e>] [--model <m>] [--task <message>]
   lgih team new <name> --manager <agent> --workers <a,b> [--task <message>]
   lgih team new <name> --seats opus,sonnet,codex/gpt-5.5   someone new for each seat, on that model (the first leads)
-  lgih team disband|join|leave ...
+  lgih team delete <name> [--people]   its people stay, on their own again (--people: they go too)
+  lgih team join <agent> <team>   lgih team leave <agent>
 
 ${c.bold('Decide')}
   lgih approve|deny [<agent>]      what someone is waiting for your OK on
@@ -40,6 +41,7 @@ ${c.bold('People')}
                                    (everyone's, without a name)
   lgih model <agent> <model>   lgih engine <agent> <engine>   lgih ideas <agent> on|off
   lgih engines                     the engines they can work on
+  lgih engines refresh             Claude's models, as Claude Code lists them now (also done by itself)
   lgih engines add gpt|gemini      GPT (Codex) or Gemini (Antigravity), signed in on this computer, with every model
                                    (--code: sign Codex in with a code, from any browser)
   lgih pitches on|off              off (the default): they start straight away; on: they pitch first
@@ -63,7 +65,7 @@ ${c.bold('Options')}
 `;
 
 /** Arguments: words, and --flags (with a value unless they're switches). */
-const SWITCHES = new Set(['json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q', 'wait', 'w', 'no-start', 'finish']);
+const SWITCHES = new Set(['people', 'json', 'new', 'no-project', 'help', 'h', 'f', 'follow', 'quiet', 'q', 'wait', 'w', 'no-start', 'finish']);
 export function parse(argv) {
   const words = [];
   const flags = {};
@@ -239,13 +241,22 @@ export async function run(office, cmd, rest, flags, print = console.log) {
         const r = await call('team.create', { name: args.join(' ') || flags.name, manager: need(flags.manager, '--manager'), workers, task: flags.task, project: flags.task ? projectOf(flags, s.projectsRoot) : undefined });
         return out(flags, r, `${c.green('✓')} ${c.bold(r.team)}: ${who(r.manager)} leads ${r.workers.map(who).join(', ')}.`);
       }
-      if (sub === 'disband') return out(flags, await call('team.disband', { team: need(args.join(' '), 'which team') }), `${c.green('✓')} Disbanded.`);
+      if (['delete', 'remove', 'rm', 'disband'].includes(sub)) {
+        const r = await call('team.delete', { team: need(args.join(' '), 'which team'), people: !!flags.people });
+        const back = r.left.filter((x) => x.command);
+        return out(flags, r, `${c.green('✓')} ${c.bold(r.team)} is deleted. ${r.left.length ? `${r.left.map((x) => who(x.name)).join(', ')} left with it.` : `Its people stay: ${r.stayed.map(who).join(', ')}.`}${back.length ? `\n${resumeLines(back)}` : ''}`);
+      }
       if (sub === 'join') return out(flags, await call('team.join', { agent: need(args[0], 'who'), team: need(args[1], 'which team'), role: flags.role }), `${c.green('✓')} Joined.`);
       if (sub === 'leave') return out(flags, await call('team.leave', { agent: need(args[0], 'who') }), `${c.green('✓')} Left the team.`);
       const s = await call('status');
       return out(flags, s.teams, s.teams.length ? s.teams.map((t) => `${c.bold(t.name)}: ${who(t.manager)} leads ${t.workers.map(who).join(', ')}`).join('\n') : c.dim('No teams. lgih team new <name> --manager <agent> --workers <a,b>'));
     }
     case 'engines': {
+      if (rest[0] === 'refresh') {
+        const r = await call('engines.refresh');
+        if (!r.ok) throw new Said(r.text);
+        return out(flags, r, c.green(r.text));
+      }
       if (rest[0] === 'add') {
         const which = String(rest[1] ?? '').toLowerCase();
         const runner = /^(gpt|codex|openai|chatgpt)$/.test(which) ? 'codex' : /^(gemini|antigravity|agy|google)$/.test(which) ? 'antigravity' : null;

@@ -37,9 +37,9 @@ export const STYLES: Record<Style, { label: string; hint: string }> = {
   full: { label: 'Full speed', hint: 'Best work, most usage: full effort on their own model, long conversations, quick to pitch.' },
 };
 
-const SONNET = 'claude-sonnet-5-5';
+const SONNET = 'claude-sonnet-5-6';
 const HAIKU = 'claude-haiku-5-5';
-const OPUS = 'claude-opus-5-5';
+const OPUS = 'claude-opus-5-6';
 
 /** Each style as it suits a Max 5x plan; PLAN_TWEAKS adjusts it for the others. */
 const BASE: Record<Style, PaceKnobs> = {
@@ -104,6 +104,11 @@ export function upgrade(s: Settings, detected: Plan | null): Settings | null {
   if ((s.plan as string | undefined) && s.plan in PLANS) {
     // an API key's styles used to turn the pacer off (there was nothing to watch before the spending cap)
     if (s.plan === 'api' && s.pacer === 'off' && s.pace !== 'custom' && s.pace in STYLES) return { ...s, pacer: knobsFor('api', s.pace).pacer };
+    // a style names this version's models: one saved by an earlier version moves to them (a custom mix is left alone)
+    if (s.pace !== 'custom' && s.pace in STYLES) {
+      const { workerModel, pitchModel, largeModel } = knobsFor(s.plan, s.pace);
+      if (s.workerModel !== workerModel || s.pitchModel !== pitchModel || (s.largeModel ?? '') !== largeModel) return { ...s, workerModel, pitchModel, largeModel };
+    }
     return null;
   }
   const plan = detected ?? 'max5';

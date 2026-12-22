@@ -7,6 +7,7 @@ import { OWNER } from '../owner';
 import { applyRoleOps, parseRoles, planRoles } from '../agents/roles';
 import { el } from './dom';
 import { labelOf, type AgentView, type ApprovalView } from './hud';
+import { deleteTeamButton } from './menu';
 import { raise } from './panels';
 import { acceptPictures } from './paste';
 import { pixelArt, savedTheme, setTheme, THEMES, type TermTheme } from './pixels';
@@ -125,7 +126,10 @@ class Term {
     close.title = 'Close';
     close.onclick = () => this.close();
     ctrls.append(min, close);
-    bar.append(tab, ctrls);
+    bar.append(tab);
+    // a team's own window can delete it, there and then
+    if (teamId && !dock) ctrls.prepend(deleteTeamButton(() => this.team(), 'x term-del', '✕ Delete team'));
+    bar.append(ctrls);
     bar.addEventListener('dblclick', (e) => {
       if (!(e.target as HTMLElement).closest('button')) this.win.classList.toggle('min');
     });
@@ -265,7 +269,7 @@ class Term {
     else mine.forEach((h) => this.print(line(h)));
   }
 
-  /** Bring everything up to date; closes itself if the person was let go or the team disbanded. */
+  /** Bring everything up to date; closes itself if the person was let go or the team deleted. */
   update() {
     const ids = this.members();
     // in the terminal view the view decides when it goes; its people may just not be known yet
