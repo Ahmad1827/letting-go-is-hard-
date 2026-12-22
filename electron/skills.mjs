@@ -25,10 +25,11 @@ export function parseCommands(commands) {
 }
 
 /**
- * Ask the engine what it has. The initialize request is answered without
+ * What the engine says about itself as it starts: its commands, its models,
+ * its account. `what` names it in an error. The initialize request is answered without
  * talking to the model, so this costs a start-up and no tokens.
  */
-export function probeCommands({ file, pre = [], env, cwd }) {
+export function startUp({ file, pre = [], env, cwd }, what) {
   return new Promise((resolve, reject) => {
     const args = [...pre, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', 'Skill', '--strict-mcp-config'];
     const p = spawn(file, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -37,9 +38,9 @@ export function probeCommands({ file, pre = [], env, cwd }) {
       p.kill();
       fn(value);
     };
-    const timer = setTimeout(() => finish(reject, new Error('The engine took too long to list its skills')), PROBE_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(reject, new Error(`The engine took too long to list its ${what}`)), PROBE_TIMEOUT_MS);
     p.on('error', (e) => finish(reject, e));
-    p.on('exit', (code) => finish(reject, new Error(`The engine stopped before listing its skills (exit ${code})`)));
+    p.on('exit', (code) => finish(reject, new Error(`The engine stopped before listing its ${what} (exit ${code})`)));
     readline.createInterface({ input: p.stdout }).on('line', (line) => {
       let m;
       try {
@@ -48,13 +49,16 @@ export function probeCommands({ file, pre = [], env, cwd }) {
         return;
       }
       if (m.type !== 'control_response') return;
-      if (m.response?.subtype !== 'success') return finish(reject, new Error(m.response?.error || 'The engine refused to list its skills'));
-      finish(resolve, parseCommands(m.response.response?.commands ?? []));
+      if (m.response?.subtype !== 'success') return finish(reject, new Error(m.response?.error || `The engine refused to list its ${what}`));
+      finish(resolve, m.response.response ?? {});
     });
     p.stdin.on('error', () => {}); // an engine that died is reported by 'exit'
-    p.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'skills', request: { subtype: 'initialize' } })}\n`);
+    p.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'start', request: { subtype: 'initialize' } })}\n`);
   });
 }
+
+/** The engine's skills. */
+export const probeCommands = async (launch) => parseCommands((await startUp(launch, 'skills')).commands ?? []);
 
 const cache = new Map();
 
